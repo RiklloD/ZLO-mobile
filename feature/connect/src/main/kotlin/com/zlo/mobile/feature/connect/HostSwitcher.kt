@@ -67,17 +67,8 @@ internal fun HostSwitcherSheetImpl(
     onManageDevices: () -> Unit,
     onScanQr: () -> Unit = onAddHost,
 ) {
-    val store = container.connectionStore
-    val environments by store.environments.collectAsStateWithLifecycle()
-    val activeId by store.activeEnvironmentId.collectAsStateWithLifecycle()
-    val status by store.connectionStatus.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
+    val activeId by container.connectionStore.activeEnvironmentId.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var pendingRemoval by remember { mutableStateOf<SavedEnvironment?>(null) }
-    var editingRouteEnv by remember { mutableStateOf<SavedEnvironment?>(null) }
-    var routeInput by remember { mutableStateOf("") }
-    var routeSaving by remember { mutableStateOf(false) }
-    var routeError by remember { mutableStateOf<String?>(null) }
     val colors = ZloTheme.colors
 
     ModalBottomSheet(
@@ -101,30 +92,7 @@ internal fun HostSwitcherSheetImpl(
             )
             Spacer(Modifier.height(4.dp))
 
-            if (environments.isEmpty()) {
-                Text("No computers paired yet.", color = colors.textTertiary, modifier = Modifier.padding(vertical = 16.dp))
-            }
-
-            environments.forEach { env ->
-                val isActive = env.environmentId == activeId
-                HostRow(
-                    env = env,
-                    isActive = isActive,
-                    status = if (isActive) status else null,
-                    onSelect = {
-                        scope.launch {
-                            if (!isActive) store.setActiveEnvironment(env.environmentId)
-                            onDismiss()
-                        }
-                    },
-                    onEditRoute = {
-                        editingRouteEnv = env
-                        routeInput = env.primaryUrl.orEmpty()
-                        routeError = null
-                    },
-                    onRemove = { pendingRemoval = env },
-                )
-            }
+            HostList(container = container, onSelected = onDismiss)
 
             Spacer(Modifier.height(4.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -158,6 +126,55 @@ internal fun HostSwitcherSheetImpl(
                 Text("Manage Paired Devices")
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/**
+ * The paired computers with live status: tap to switch, change address or port, remove.
+ * Shared by the host switcher sheet and the Computers section.
+ */
+@Composable
+internal fun HostList(
+    container: AppContainer,
+    onSelected: () -> Unit = {},
+) {
+    val store = container.connectionStore
+    val environments by store.environments.collectAsStateWithLifecycle()
+    val activeId by store.activeEnvironmentId.collectAsStateWithLifecycle()
+    val status by store.connectionStatus.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var pendingRemoval by remember { mutableStateOf<SavedEnvironment?>(null) }
+    var editingRouteEnv by remember { mutableStateOf<SavedEnvironment?>(null) }
+    var routeInput by remember { mutableStateOf("") }
+    var routeSaving by remember { mutableStateOf(false) }
+    var routeError by remember { mutableStateOf<String?>(null) }
+    val colors = ZloTheme.colors
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (environments.isEmpty()) {
+            Text("No computers paired yet.", color = colors.textTertiary, modifier = Modifier.padding(vertical = 16.dp))
+        }
+
+        environments.forEach { env ->
+            val isActive = env.environmentId == activeId
+            HostRow(
+                env = env,
+                isActive = isActive,
+                status = if (isActive) status else null,
+                onSelect = {
+                    scope.launch {
+                        if (!isActive) store.setActiveEnvironment(env.environmentId)
+                        onSelected()
+                    }
+                },
+                onEditRoute = {
+                    editingRouteEnv = env
+                    routeInput = env.primaryUrl.orEmpty()
+                    routeError = null
+                },
+                onRemove = { pendingRemoval = env },
+            )
         }
     }
 

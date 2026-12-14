@@ -32,3 +32,15 @@ fun DevicesScreen(
     container: AppContainer,
     onBack: () -> Unit,
 ) = DevicesScreenImpl(container, onBack)
+
+/**
+ * The Computers section: scan a computer's QR, watch the connection through, and switch or
+ * edit the paired computers.
+ */
+@Composable
+fun ComputersScreen(
+    container: AppContainer,
+    onEnterAddress: () -> Unit,
+    onManageDevices: () -> Unit,
+    onOpenInbox: () -> Unit,
+) = ComputersScreenImpl(container, onEnterAddress, onManageDevices, onOpenInbox)

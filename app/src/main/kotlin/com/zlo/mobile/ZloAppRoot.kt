@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material3.Icon
@@ -32,6 +34,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.zlo.mobile.core.model.AppContainer
 import com.zlo.mobile.core.ui.theme.ZloTheme
+import com.zlo.mobile.feature.connect.ComputersScreen
 import com.zlo.mobile.feature.connect.ConnectScreen
 import com.zlo.mobile.feature.connect.DevicesScreen
 import com.zlo.mobile.feature.connect.HostSwitcherSheet
@@ -48,6 +51,7 @@ private object Routes {
     const val CONNECT = "connect"
     const val INBOX = "inbox"
     const val PROFILES = "profiles"
+    const val COMPUTERS = "computers"
     const val PROFILE_DETAIL = "profile/{profileId}"
     const val SEARCH = "search"
     const val THREAD = "thread/{threadId}"
@@ -120,7 +124,8 @@ fun ZloAppRoot(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-    val showBottomBar = currentRoute == Routes.INBOX || currentRoute == Routes.PROFILES
+    val showBottomBar =
+        currentRoute == Routes.INBOX || currentRoute == Routes.PROFILES || currentRoute == Routes.COMPUTERS
 
     Scaffold(
         containerColor = ZloTheme.colors.surfaceCanvas,
@@ -174,6 +179,29 @@ fun ZloAppRoot(
                             )
                         },
                         label = { Text("Profiles") },
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == Routes.COMPUTERS,
+                        onClick = {
+                            navController.navigate(Routes.COMPUTERS) {
+                                popUpTo(Routes.INBOX) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = if (currentRoute == Routes.COMPUTERS) {
+                                    Icons.Rounded.Computer
+                                } else {
+                                    Icons.Outlined.Computer
+                                },
+                                contentDescription = "Computers",
+                            )
+                        },
+                        label = { Text("Computers") },
                     )
                 }
             }
@@ -237,6 +265,24 @@ fun ZloAppRoot(
                         onNewThread = { pid ->
                             newThreadProfileId = pid
                             showNewThreadSheet = true
+                        },
+                    )
+                }
+
+                composable(Routes.COMPUTERS) {
+                    ComputersScreen(
+                        container = container,
+                        onEnterAddress = {
+                            connectDeepLink = null
+                            connectStartScanner = false
+                            navController.navigate(Routes.CONNECT)
+                        },
+                        onManageDevices = { navController.navigate(Routes.DEVICES) },
+                        onOpenInbox = {
+                            navController.navigate(Routes.INBOX) {
+                                popUpTo(Routes.INBOX) { inclusive = true }
+                                launchSingleTop = true
+                            }
                         },
                     )
                 }
