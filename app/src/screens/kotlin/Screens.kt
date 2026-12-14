@@ -188,7 +188,10 @@ class Screens {
     @Test fun codeEntry() = pairingScene(false)
     @Test fun pairingFailed() = pairingScene(true)
 
-    @Test fun deviceAccess() {
+    @Test fun deviceAccess() = deviceScene("devices-code", "Create pairing code")
+    @Test fun revokeConfirmation() = deviceScene("devices-revoke", "Revoke")
+
+    private fun deviceScene(name: String, action: String) {
         val app = object : AppContainer by container {
             override val pairingService = object : PairingService by container.repository {
                 override suspend fun listDevices() = container.repository.listDevices().map {
@@ -198,7 +201,11 @@ class Screens {
                     PairingCodeIssued("7KQ2-M9XD-4TRA", java.time.Instant.now().plusSeconds(300).toString()))
             }
         }
-        scene("devices-code", interact = { tab("Create pairing code") }) { DevicesScreen(app) {} }
+        scene(name, interact = {
+            tab(action)
+            settle()
+            if (action == "Revoke") compose.onNodeWithText("Revoke Studio tablet?").assertIsDisplayed()
+        }) { DevicesScreen(app) {} }
     }
 
     @Test fun monitorEnabled() {
@@ -319,6 +326,15 @@ class Screens {
     }) {
         ZloAppRoot(container, null) {}
         NewThreadBottomSheet(container, "zlo-mobile", {}, {})
+    }
+
+    @Test fun loadingInspector() {
+        val app = object : AppContainer by container {
+            override val repository = object : ZloRepository by container.repository {
+                override suspend fun getThreadTasks(threadId: String): Result<ThreadTasksResponse> = awaitCancellation()
+            }
+        }
+        scene("inspector-loading") { ThreadInspectorSheet(app, main, {}, {}) }
     }
 
     @Test fun emptyInspector() = scene("inspector-empty") {
