@@ -5,19 +5,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.UUID
 
 /**
  * Rich in-memory fake repository for unit tests, Compose previews, and offline UI development.
  */
-class FakeZloRepository : ZloRepository, ConnectionStore, PairingService, DraftStore, MonitorPreferencesStore {
+class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, ConnectionStore, PairingService, DraftStore, MonitorPreferencesStore {
     private val now = System.currentTimeMillis()
 
     private val defaultEnv = SavedEnvironment(
         environmentId = "98f9a4cd-dda6-4f74-b5d0-664ad6f7bcee",
         label = "Studio Mac",
         routes = listOf(
-            SavedRoute(RouteKind.TAILNET, "https://studio-mac.tail1234.ts.net:8443"),
+            SavedRoute(RouteKind.TAILNET, "https://studio-mac.tailabc123.ts.net:8443"),
             SavedRoute(RouteKind.LOCAL_DEV, "http://127.0.0.1:3000"),
         ),
         deviceId = "dev_fake_01",
@@ -145,7 +149,7 @@ class FakeZloRepository : ZloRepository, ConnectionStore, PairingService, DraftS
 
     private val _inboxState = MutableStateFlow(
         InboxListResponse(
-            rows = sampleRows,
+            rows = if (emptyInbox) emptyList() else sampleRows,
             profiles = sampleProfiles,
             lastUsedProfileId = "zlo-mobile",
         ),
@@ -156,7 +160,7 @@ class FakeZloRepository : ZloRepository, ConnectionStore, PairingService, DraftS
     override val cachedInboxLoaded: StateFlow<Boolean> = _cachedInboxLoaded.asStateFlow()
 
     private val _pendingAgentRequests = MutableStateFlow(
-        listOf(
+        if (emptyInbox) emptyList() else listOf(
             AgentRequestItem(
                 id = "req-1",
                 kind = "secret",
@@ -177,6 +181,20 @@ class FakeZloRepository : ZloRepository, ConnectionStore, PairingService, DraftS
     override val preferences: StateFlow<MonitorPreferences> = _monitorPrefs.asStateFlow()
 
     private val messagesByThread = mutableMapOf(
+        "th-child-inbox" to mutableListOf(
+            TimelineMessage("review", 1, MessageKind.USER, MessageStatus.FINALIZED,
+                content = "Run the inbox regression tests before merging."),
+            TimelineMessage("plan", 2, MessageKind.ASSISTANT, MessageStatus.FINALIZED,
+                content = "The new filters are in place. I’ll run the focused tests in the mobile workspace."),
+        ),
+        "th-failed-ci" to mutableListOf(
+            TimelineMessage("repro", 1, MessageKind.USER, MessageStatus.FINALIZED,
+                content = "Reproduce the flaky stream test and check whether the retry closes the previous connection."),
+            TimelineMessage("logs", 2, MessageKind.ASSISTANT, MessageStatus.FINALIZED,
+                content = "The first four runs passed. On the fifth, the reconnect fired before the old stream closed."),
+            TimelineMessage("test", 3, MessageKind.CAPABILITY_DISPLAY_PREVIEW, MessageStatus.FINALIZED,
+                content = """{"capability_id":"cli.shell","input_summary":"./gradlew :core:net:test","status":"failed","summary":"One test failed"}"""),
+        ),
         "th-main-build" to mutableListOf(
             TimelineMessage(
                 messageId = "m1",
@@ -184,7 +202,7 @@ class FakeZloRepository : ZloRepository, ConnectionStore, PairingService, DraftS
                 kind = MessageKind.USER,
                 status = MessageStatus.FINALIZED,
                 createdAt = "2026-12-14T11:17:49Z",
-                turnRunId = "run-1",
+                turnRunId = "run-0",
                 content = "Build an Android app to connect to ZLO over Tailscale with clean thread organization.",
             ),
             TimelineMessage(
@@ -193,7 +211,7 @@ class FakeZloRepository : ZloRepository, ConnectionStore, PairingService, DraftS
                 kind = MessageKind.CAPABILITY_DISPLAY_PREVIEW,
                 status = MessageStatus.FINALIZED,
                 createdAt = "2026-12-14T11:18:02Z",
-                turnRunId = "run-1",
+                turnRunId = "run-0",
                 content = """{"capability_id":"cli.read_file","input_summary":"crates/product/ironclaw_webui/CONTRACT.md","status":"completed","summary":"Read 350 lines"}""",
             ),
             TimelineMessage(
@@ -202,9 +220,28 @@ class FakeZloRepository : ZloRepository, ConnectionStore, PairingService, DraftS
                 kind = MessageKind.ASSISTANT,
                 status = MessageStatus.FINALIZED,
                 createdAt = "2026-12-14T11:18:20Z",
-                turnRunId = "run-1",
+                turnRunId = "run-0",
                 content = "## Architecture Ready\n\nI inspected ZLO's remote-environment contract and scaffolded a native Kotlin + Jetpack Compose app:\n\n```kotlin\nval lane = StreamLane(maxThreadSlots = 1)\nlane.subscribeInbox()\n```\n\nTwo Opus 5.5 workers are currently implementing `:core:net` and `:feature:inbox`.",
             ),
+            TimelineMessage("m4", 4, MessageKind.USER, MessageStatus.FINALIZED,
+                content = "What happens if the phone sleeps while another agent is working?"),
+            TimelineMessage("m5", 5, MessageKind.CAPABILITY_DISPLAY_PREVIEW, MessageStatus.FINALIZED,
+                content = """{"capability_id":"cli.read_file","input_summary":"ThreadSync.kt","status":"completed","summary":"Read 84 lines"}"""),
+            TimelineMessage("m6", 6, MessageKind.ASSISTANT, MessageStatus.FINALIZED,
+                turnRunId = "run-0", content = """
+                    **The computer keeps working.** The phone can disconnect without cancelling the run.
+
+                    On resume, refresh the timeline before listening for new events.
+
+                    ```kotlin
+                    if (foreground) {
+                        refreshTimeline()
+                        streams.resume(cursor)
+                    }
+                    ```
+
+                    This keeps the last reply visible while the stream reconnects.
+                """.trimIndent()),
         ),
     )
 
@@ -535,7 +572,7 @@ class FakeZloRepository : ZloRepository, ConnectionStore, PairingService, DraftS
 
     override suspend fun getThreadTasks(threadId: String): Result<ThreadTasksResponse> = Result.success(
         ThreadTasksResponse(
-            tasks = listOf(
+            tasks = if (threadId != "th-main-build") emptyList() else listOf(
                 TaskView(
                     taskId = "task-net",
                     title = "Worker A: OkHttp SSE lane & Tailscale pairing",
@@ -693,7 +730,26 @@ class FakeZloRepository : ZloRepository, ConnectionStore, PairingService, DraftS
         Result.success(GitChangeResult(status = getGitStatus(threadId).getOrThrow(), note = "Updated"))
 
     override fun observeInboxEvents(): Flow<InboxStreamEvent> = emptyFlow()
-    override fun observeThreadEvents(threadId: String): Flow<ThreadStreamEvent> = emptyFlow()
+    override fun observeThreadEvents(threadId: String): Flow<ThreadStreamEvent> = flow {
+        emit(ThreadStreamEvent.StatusChanged(StreamStatus.LIVE))
+        val payload = JsonObject(emptyMap())
+        when (threadId) {
+            "th-main-build" -> emit(ThreadStreamEvent.Frame(null, "running", payload,
+                progress = ProgressUpdateView("run-1", "Checking reconnect behavior",
+                    delta = "I’m testing a second case now, where the network changes while the phone is asleep.")))
+            "th-child-inbox" -> emit(ThreadStreamEvent.Frame(null, "gate", payload, gate = GatePromptView(
+                turnRunId = "run-inbox", gateRef = "gate-tests", gateKind = "approval",
+                title = "Run inbox tests?", summary = "Allow the agent to run Gradle in this workspace.",
+                capabilityId = "cli.shell", details = listOf(GateDetailItem("Command", "./gradlew :feature:inbox:test")),
+            )))
+            "th-failed-ci" -> {
+                emit(ThreadStreamEvent.Frame(null, "running", payload, progress = ProgressUpdateView("run-ci")))
+                emit(ThreadStreamEvent.Frame(null, "failed", buildJsonObject {
+                    put("run_state", buildJsonObject { put("failure_summary", "Timed out waiting for the stream to close.") })
+                }))
+            }
+        }
+    }
     override fun stopAllStreams() = Unit
 
     override suspend fun saveDraft(draft: NewThreadDraft) {
@@ -707,4 +763,11 @@ class FakeZloRepository : ZloRepository, ConnectionStore, PairingService, DraftS
     override suspend fun update(transform: (MonitorPreferences) -> MonitorPreferences) {
         _monitorPrefs.value = transform(_monitorPrefs.value)
     }
+}
+
+class FakeAppContainer(override val repository: FakeZloRepository = FakeZloRepository()) : AppContainer {
+    override val connectionStore = repository
+    override val pairingService = repository
+    override val draftStore = repository
+    override val monitorPreferencesStore = repository
 }

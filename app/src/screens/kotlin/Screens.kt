@@ -1,0 +1,262 @@
+package com.zlo.mobile
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.inspector.WindowInspector
+import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import com.zlo.mobile.core.model.*
+import com.zlo.mobile.core.ui.components.*
+import com.zlo.mobile.core.ui.theme.*
+import com.zlo.mobile.feature.connect.*
+import com.zlo.mobile.feature.inbox.*
+import com.zlo.mobile.feature.inspector.ThreadInspectorSheet
+import com.zlo.mobile.feature.notify.MonitorSettingsScreen
+import com.zlo.mobile.feature.thread.ThreadScreen
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class Screens {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val container = FakeAppContainer()
+    private val main = "th-main-build"
+
+    private fun scene(name: String, dark: Boolean = true, interact: () -> Unit = {}, content: @Composable () -> Unit) {
+        compose.activity.enableEdgeToEdge()
+        compose.setContent {
+            ZloMobileTheme(dark) { Surface(Modifier.fillMaxSize()) { content() } }
+        }
+        settle()
+        interact()
+        settle()
+        compose.runOnIdle {
+            val bitmap = Bitmap.createBitmap(824, 1830, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            // Include dialog windows (Compose modal sheets) above the activity.
+            WindowInspector.getGlobalWindowViews().forEach { view ->
+                canvas.save()
+                val origin = IntArray(2)
+                view.getLocationOnScreen(origin)
+                canvas.translate(origin[0].toFloat(), origin[1].toFloat())
+                view.draw(canvas)
+                canvas.restore()
+            }
+            val dir = File(checkNotNull(System.getProperty("screens.dir"))).apply { mkdirs() }
+            File(dir, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        }
+    }
+
+    private fun settle() {
+        compose.mainClock.advanceTimeBy(650)
+        compose.waitForIdle()
+    }
+
+    private fun tab(label: String) = compose.onNodeWithText(label).performClick()
+
+    @Test fun inbox() = scene("inbox") { ZloAppRoot(container, null) {} }
+    @Test fun inboxLight() = scene("inbox-light", false) { ZloAppRoot(container, null) {} }
+    @Test fun empty() {
+        val empty = FakeAppContainer(FakeZloRepository(emptyInbox = true))
+        scene("inbox-empty") { ZloAppRoot(empty, null) {} }
+    }
+    @Test fun profiles() = scene("profiles", interact = { tab("Profiles") }) { ZloAppRoot(container, null) {} }
+    @Test fun computers() = scene("computers", interact = { tab("Computers") }) { ZloAppRoot(container, null) {} }
+    @Test fun profile() = scene("profile-detail") { ProfileDetailScreen(container, "zlo-mobile", {}, {}, {}) }
+    @Test fun search() = scene("search", interact = {
+        compose.onNodeWithContentDescription("Search & archive").performClick()
+        settle()
+        compose.onNode(hasSetTextAction()).performTextInput("ZLO")
+    }) { ZloAppRoot(container, null) {} }
+    @Test fun devices() = scene("devices") { DevicesScreen(container) {} }
+    @Test fun monitor() = scene("monitor-settings") { MonitorSettingsScreen(container, {}, {}) }
+    @Test fun connect() {
+        runBlocking { container.repository.removeEnvironment(container.repository.environments.value.single().environmentId) }
+        scene("connect") { ZloAppRoot(container, null) {} }
+    }
+    @Test fun progress() {
+        val probing = object : AppContainer by container {
+            override val pairingService = object : PairingService by container.repository {
+                override suspend fun probeDescriptor(origin: String): Result<EnvironmentDescriptor> = awaitCancellation()
+            }
+        }
+        scene("connect-progress") { ConnectScreen(probing, "https://studio-mac.tailabc123.ts.net:8443", {}) }
+    }
+
+    @Composable private fun Thread(id: String = main) = ThreadScreen(container, id, {}, {}, {})
+
+    @Test fun streaming() = scene("thread") { Thread() }
+    @Test fun light() = scene("thread-light", false) { Thread() }
+    @Test fun approval() = scene("thread-approval") { Thread("th-child-inbox") }
+    @Test fun failed() = scene("thread-failed") { Thread("th-failed-ci") }
+    @Test fun keyboard() = scene("composer-keyboard", interact = {
+        compose.onNode(hasSetTextAction()).performTextInput("Check the reconnect path on Wi-Fi too.")
+    }) {
+        // A JVM has no soft keyboard. Reserve its footprint below the resized app.
+        Column {
+            Box(Modifier.weight(1f)) { Thread() }
+            Spacer(Modifier.fillMaxWidth().height(320.dp).background(ZloTheme.colors.surfaceElevated))
+        }
+    }
+
+    @Test fun newThread() = scene("new-thread") {
+        ZloAppRoot(container, null) {}
+        NewThreadBottomSheet(container, "zlo-mobile", {}, {})
+    }
+
+    private fun pickerScene(name: String, dark: Boolean) = scene(name, dark, interact = {
+        compose.onNode(hasClickAction() and hasText("Opus 5.5", substring = true)).performClick()
+    }) { Thread() }
+
+    @Test fun picker() = pickerScene("picker", true)
+    @Test fun pickerLight() = pickerScene("picker-light", false)
+
+    @Test fun changeModel() = scene("picker-search", interact = {
+        compose.onNode(hasClickAction() and hasText("Opus 5.5", substring = true)).performClick()
+        settle()
+        val field = compose.onNodeWithContentDescription("Thinking")
+        field.performTouchInput { click(percentOffset(.94f, .5f)) }
+        settle()
+        compose.onNodeWithText("Max").assertExists()
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Codex")
+        compose.onNodeWithText("GPT 6.3 Astra").performClick()
+        compose.onNodeWithText("Auto").assertExists()
+        field.performTouchInput { click(percentOffset(.65f, .5f)) }
+        compose.onNodeWithText("Medium").assertExists()
+    }) { Thread() }
+
+    @Test fun applyThreadModel() = scene("thread-selected", interact = {
+        compose.onNode(hasClickAction() and hasText("Opus 5.5", substring = true)).performClick()
+        settle()
+        compose.onNodeWithText("Gemini 4 Neon").performClick()
+        compose.onNodeWithText("Apply").performClick()
+        settle()
+        compose.onNode(hasClickAction() and hasText("Gemini 4 Neon", substring = true) and
+            hasText("High", substring = true)).assertExists()
+    }) { Thread() }
+
+    @Test fun applyNewThreadModel() = scene("new-thread-selected", interact = {
+        compose.onNode(hasClickAction() and hasText("Opus 5.5", substring = true)).performClick()
+        settle()
+        compose.onNodeWithText("Sonnet 5.5").performClick()
+        compose.onNodeWithContentDescription("Thinking").performTouchInput { swipe(percentOffset(.08f, .5f), percentOffset(.94f, .5f)) }
+        settle()
+        compose.onNodeWithText("Max").assertExists()
+        compose.onNodeWithText("Apply").performClick()
+        settle()
+        compose.onNode(hasClickAction() and hasText("Sonnet 5.5", substring = true) and
+            hasText("Max", substring = true)).assertExists()
+    }) {
+        ZloAppRoot(container, null) {}
+        NewThreadBottomSheet(container, "zlo-mobile", {}, {})
+    }
+
+    private fun inspector(tab: String) = scene("inspector-${tab.lowercase()}", interact = {
+        compose.onNode(hasText(tab, substring = true) and isSelectable()).performClick()
+    }) {
+        Thread()
+        ThreadInspectorSheet(container, main, {}, {})
+    }
+
+    @Test fun subagents() = inspector("Subagents")
+    @Test fun queue() = inspector("Queue")
+    @Test fun git() = inspector("Git")
+    @Test fun sheetGallery() = scene("gallery-sheet") {
+        ZloAppRoot(container, null) {}
+        ZloSheet({}) {
+            Column(Modifier.padding(horizontal = Space.gutter), verticalArrangement = Arrangement.spacedBy(Space.md)) {
+                ZloSectionHeader("Provider marks")
+                val providers = listOf(
+                    "antigravity", "arcee", "aws", "cerebras", "claude", "cloudflare", "cursor",
+                    "deepinfra", "deepseek", "fireworks", "gemini", "githubcopilot", "grok", "groq",
+                    "huggingface", "inception", "kilocode", "kimi", "lmstudio", "meta", "minimax",
+                    "mistral", "muse", "nebius", "novita", "nvidia", "ollama", "openai",
+                    "opencode", "openrouter", "pi", "qwen", "sambanova", "stepfun", "t3code",
+                    "together", "upstage", "venice", "vercel", "xai", "yandex", "zai",
+                )
+                providers.chunked(7).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        row.forEach { ProviderMark(it, size = 26.dp) }
+                    }
+                }
+                ZloSectionHeader("Long labels")
+                ModelPill("local", "research-large-context-experimental-preview-2026", "xhigh", {})
+                ZloTextField("Studio", {}, "Address", isError = true)
+                ZloNotice("Enter a full address.", error = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+                    ZloSecondaryButton("Retry", {}, enabled = false)
+                    ZloTextButton("Cancel", {}, enabled = false)
+                }
+                Spacer(Modifier.height(Space.sm))
+            }
+        }
+    }
+
+    @Test fun gallery() = scene("gallery") {
+        Column {
+            ZloTopBar("Components", onBack = {}) { ZloTextButton("Edit", {}) }
+            Column(Modifier.weight(1f).padding(horizontal = Space.gutter), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
+                ZloSectionHeader("Threads")
+                ZloCard {
+                    ZloListRow("Resume after network changes", subtitle = "ZLO Mobile", leading = { ProfileMonogram("ZLO Mobile") },
+                        trailing = { StatusPill(InboxStatus.WORKING) })
+                    ZloListRow("Release checklist", subtitle = "Studio", leading = { ProfileMonogram("Studio") },
+                        trailing = { StatusPill(InboxStatus.DONE) })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
+                    StatusPill(InboxStatus.NEEDS_INPUT)
+                    StatusPill(InboxStatus.FAILED)
+                    SnoozedMark()
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
+                    StatusPill(InboxStatus.BACKGROUND)
+                    StatusPill(InboxStatus.INTERRUPTED)
+                    StatusPill(InboxStatus.LIMITED)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
+                    StatusPill(InboxStatus.STOPPED)
+                    StatusPill(InboxStatus.WOKE)
+                    StatusPill(InboxStatus.UNKNOWN)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    ZloChip("All", true, {})
+                    ZloChip("Pinned", false, {})
+                    ModelPill("claude-cli", "claude-opus-5-5", "high", {})
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+                    listOf("codex", "gemini", "antigravity", "mistral", "deepseek", "local").forEach { ProviderMark(it) }
+                    EngineBadge("gpt-6.3-astra", monospace = true)
+                }
+                ZloTextField("", {}, "Search all threads")
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    ZloPrimaryButton("Continue", {})
+                    ZloSecondaryButton("Cancel", {})
+                    ZloPrimaryButton("Save", {}, enabled = false)
+                }
+                ZloNotice("Changes apply to the next turn.")
+                ZloNotice("Couldn’t reach Studio Mac.", error = true)
+                ZloSkeletonLine(Modifier.fillMaxWidth(.68f))
+                ZloEmptyState("No pinned threads", "Pin a thread to keep it here.")
+            }
+            ZloBottomBar(ZloTab.Inbox) {}
+        }
+    }
+}

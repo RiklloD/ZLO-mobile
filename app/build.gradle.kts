@@ -87,3 +87,20 @@ dependencies {
 
     testImplementation(libs.junit)
 }
+
+// Opt in only for design renders. Ordinary unit tests need neither resources nor Robolectric.
+if (providers.gradleProperty("screens").isPresent) {
+    android.sourceSets["testDebug"].java.srcDir("src/screens/kotlin")
+    android.testOptions.unitTests.isIncludeAndroidResources = true
+    dependencies {
+        testImplementation("org.robolectric:robolectric:4.15.1")
+        testImplementation("androidx.compose.ui:ui-test-junit4")
+        debugImplementation("androidx.compose.ui:ui-test-manifest")
+    }
+    tasks.withType<Test>().configureEach {
+        systemProperty("screens.dir", rootProject.layout.buildDirectory.dir("screens").get().asFile)
+        systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        maxHeapSize = "3g"
+        outputs.upToDateWhen { false }
+    }
+}
