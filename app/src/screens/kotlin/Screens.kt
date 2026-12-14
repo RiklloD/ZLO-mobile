@@ -99,13 +99,57 @@ class Screens {
     }) { ZloAppRoot(container, null) {} }
 
     @Test fun inboxFilter() = scene("inbox-filter", interact = {
-        compose.onNodeWithText("All profiles").performScrollTo().performClick()
+        compose.onNodeWithText("All profiles").performClick()
         settle()
         compose.onNode(hasText("Thesis") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         settle()
+        // The filter narrows every shelf, never what needs the person.
         compose.onNodeWithText("Needs you").assertExists()
-        compose.onNodeWithText("Running").assertExists()
+        compose.onNodeWithText("Synthesize literature review section 3").assertExists()
+        compose.onNodeWithText("Plan the 1.4 milestones").assertDoesNotExist()
     }) { ZloAppRoot(container, null) {} }
+
+    private fun shelf(label: String) = compose.onNode(hasText(label) and isSelectable()).performClick()
+
+    @Test fun inboxWorkingOpen() = scene("inbox-working-open", interact = {
+        compose.onNodeWithText("Rewrite the pairing guide").assertDoesNotExist()
+        compose.onNode(hasText("Working") and hasClickAction() and !isSelectable()).performClick()
+        settle()
+        compose.onNodeWithText("Rewrite the pairing guide").assertExists()
+    }) { ZloAppRoot(container, null) {} }
+
+    @Test fun inboxWorking() = scene("inbox-working", interact = {
+        shelf("Working")
+        settle()
+        compose.onNodeWithText("Build the ZLO Android app").assertExists()
+        compose.onNodeWithText("Plan the 1.4 milestones").assertDoesNotExist()
+    }) { ZloAppRoot(container, null) {} }
+
+    @Test fun inboxSnoozed() = scene("inbox-snoozed", interact = {
+        shelf("Snoozed")
+        settle()
+        compose.onNodeWithText("Compare hosting costs for the relay").assertExists()
+        compose.onNodeWithText("Wake").assertExists()
+    }) { ZloAppRoot(container, null) {} }
+
+    @Test fun inboxSettled() = scene("inbox-settled", interact = {
+        shelf("Settled")
+        settle()
+        compose.onAllNodesWithText("Unsettle").assertCountEquals(5)
+        // Unsettle sends the row back to the inbox and off this shelf.
+        compose.onAllNodesWithText("Unsettle")[0].performClick()
+        settle()
+        compose.onAllNodesWithText("Unsettle").assertCountEquals(4)
+    }) { ZloAppRoot(container, null) {} }
+
+    @Test fun inboxSettledLong() {
+        val many = FakeAppContainer(FakeZloRepository(settledExtra = 1_600))
+        scene("inbox-settled-long", interact = {
+            shelf("Settled")
+            settle()
+            compose.onNodeWithText("1,605").assertExists()
+        }) { ZloAppRoot(many, null) {} }
+    }
 
     @Test fun searchEmpty() = scene("search-empty", interact = {
         compose.onNode(hasSetTextAction()).performTextInput("nonexistent")
@@ -134,7 +178,15 @@ class Screens {
         NewThreadBottomSheet(container, "zlo-mobile", {}, {})
     }
 
-    @Test fun inbox() = scene("inbox") { ZloAppRoot(container, null) {} }
+    @Test fun inbox() = scene("inbox", interact = {
+        // Exactly the pinned and inbox threads: no side chat, nothing settled or snoozed, and the
+        // working threads folded away on their shelf.
+        compose.onNodeWithText("Side chat").assertDoesNotExist()
+        compose.onNodeWithText("Compare hosting costs for the relay").assertDoesNotExist()
+        compose.onNodeWithText("Draft the release notes for 1.2").assertDoesNotExist()
+        compose.onNodeWithText("Build the ZLO Android app").assertDoesNotExist()
+        compose.onNodeWithText("ZLO v1.3 release checklist & migration notes").assertExists()
+    }) { ZloAppRoot(container, null) {} }
     @Test fun inboxLight() = scene("inbox-light", false) { ZloAppRoot(container, null) {} }
     @Test fun empty() {
         val empty = FakeAppContainer(FakeZloRepository(emptyInbox = true))

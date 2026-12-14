@@ -59,28 +59,50 @@ data class NeedsYouItem(
 data class ProfileChip(
     val profileId: String,
     val displayName: String,
-    val needsInputCount: Int,
-    val runningCount: Int,
-    val unreadCount: Int,
 )
 
-data class InboxSections(
-    val needsYou: List<NeedsYouItem> = emptyList(),
+/** The lists the inbox screen can show. Working, snoozed and settled never sit in [INBOX]. */
+enum class Shelf(val label: String) {
+    INBOX("Inbox"),
+    WORKING("Working"),
+    SNOOZED("Snoozed"),
+    SETTLED("Settled"),
+}
+
+/**
+ * Every thread dealt onto one shelf by the state the server gave it, as the desktop
+ * sidebar does. A thread is on exactly one of [pinned], [inbox], [working], [snoozed],
+ * [settled], or nested under its parent, or hidden as a side chat.
+ */
+data class InboxShelves(
     val pinned: List<InboxThreadNode> = emptyList(),
-    val running: List<InboxThreadNode> = emptyList(),
-    /** Ready & Active, already narrowed by the profile filter. */
-    val ready: List<InboxThreadNode> = emptyList(),
+    val inbox: List<InboxThreadNode> = emptyList(),
+    val working: List<InboxThreadNode> = emptyList(),
+    val snoozed: List<InboxThreadNode> = emptyList(),
+    val settled: List<InboxThreadNode> = emptyList(),
+    /** Rows that wait on the person, drawn from [pinned], [inbox], [working] and their subagents only. */
+    val needsYou: List<NeedsYouItem> = emptyList(),
+    /** [pinned] and [inbox] without the rows already drawn under Needs you. */
+    val pinnedBelow: List<InboxThreadNode> = emptyList(),
+    val inboxBelow: List<InboxThreadNode> = emptyList(),
     val profileChips: List<ProfileChip> = emptyList(),
     val profileFilter: String? = null,
     val profileNames: Map<String, String> = emptyMap(),
-    /** Rows that aren't settled or snoozed, before the profile filter. */
-    val activeCount: Int = 0,
-    val snoozedCount: Int = 0,
-    /** Visible rows (any depth) that are WORKING or BACKGROUND; drives the 1s elapsed ticker. */
+    /** Rows on the open shelves (any depth) that are WORKING or BACKGROUND; drives the 1s elapsed ticker. */
     val liveCount: Int = 0,
 ) {
-    val isEmpty: Boolean
-        get() = needsYou.isEmpty() && pinned.isEmpty() && running.isEmpty() && ready.isEmpty()
+    /** The inbox is the pinned and inbox threads; this is the number the desktop's main list shows. */
+    val inboxCount: Int get() = pinned.size + inbox.size
+
+    fun count(shelf: Shelf): Int = when (shelf) {
+        Shelf.INBOX -> inboxCount
+        Shelf.WORKING -> working.size
+        Shelf.SNOOZED -> snoozed.size
+        Shelf.SETTLED -> settled.size
+    }
+
+    /** Nothing at all to draw on the Inbox shelf (request cards included). */
+    val isInboxEmpty: Boolean get() = needsYou.isEmpty() && inboxCount == 0
 
     val hasRunning: Boolean get() = liveCount > 0
 }
@@ -116,14 +138,6 @@ object InboxOrganizer {
 
     const val MAX_PROFILE_CHIPS = 8
 
-    private val READY_STATUSES = setOf(
-        InboxStatus.DONE,
-        InboxStatus.WOKE,
-        InboxStatus.FAILED,
-        InboxStatus.INTERRUPTED,
-        InboxStatus.LIMITED,
-    )
-
     fun isSettled(row: InboxRow): Boolean = row.state == InboxState.SETTLED
     fun isSnoozed(row: InboxRow): Boolean = row.state == InboxState.SNOOZED
     fun isPinned(row: InboxRow): Boolean = row.state == InboxState.PINNED
@@ -132,14 +146,24 @@ object InboxOrganizer {
     fun isPendingRequest(request: AgentRequestItem): Boolean =
         request.status.isBlank() || request.status.equals("pending", ignoreCase = true)
 
-    /** Applies optimistic [patches] to [rows]. Returns [rows] itself when there's nothing to apply. */
+    /**
+     * Applies optimistic [patches] to [rows]. Returns [rows] itself when there's nothing
+     * to apply. A settle also settles the row's subagents, as the server does, so they
+     * don't flash into the inbox while the call is in flight.
+     */
     fun applyPatches(rows: List<InboxRow>, patches: Map<String, RowPatch>): List<InboxRow> {
         if (patches.isEmpty()) return rows
+        val settledWith = settledDescendants(rows, patches)
+        val now = System.currentTimeMillis()
         val out = ArrayList<InboxRow>(rows.size)
         for (row in rows) {
             val patch = patches[row.threadId]
             if (patch == null) {
-                out += row
+                out += if (row.threadId in settledWith && !isSettled(row)) {
+                    row.copy(state = InboxState.SETTLED, snoozeUntil = null, settledAt = now)
+                } else {
+                    row
+                }
                 continue
             }
             if (patch.deleted) continue
@@ -148,15 +172,30 @@ object InboxOrganizer {
                 next = next.copy(
                     state = patch.state,
                     snoozeUntil = if (patch.state == InboxState.SNOOZED) patch.snoozeUntil else null,
-                    settledAt = if (patch.state == InboxState.SETTLED) {
-                        next.settledAt ?: System.currentTimeMillis()
-                    } else {
-                        null
-                    },
+                    settledAt = if (patch.state == InboxState.SETTLED) next.settledAt ?: now else null,
                 )
             }
             if (patch.markRead && isUnread(next)) next = next.copy(status = null)
             out += next
+        }
+        return out
+    }
+
+    /** Ids of every subagent, at any depth, under a row with a pending settle. */
+    private fun settledDescendants(rows: List<InboxRow>, patches: Map<String, RowPatch>): Set<String> {
+        if (patches.values.none { it.state == InboxState.SETTLED }) return emptySet()
+        val childrenOf = HashMap<String, MutableList<String>>()
+        for (row in rows) {
+            val pid = row.parentThreadId ?: continue
+            childrenOf.getOrPut(pid) { ArrayList(2) } += row.threadId
+        }
+        val out = HashSet<String>()
+        val stack = ArrayDeque<String>()
+        for ((id, patch) in patches) if (patch.state == InboxState.SETTLED) stack += id
+        while (stack.isNotEmpty()) {
+            for (child in childrenOf[stack.removeLast()].orEmpty()) {
+                if (out.add(child)) stack += child
+            }
         }
         return out
     }
@@ -181,39 +220,53 @@ object InboxOrganizer {
         }
     }
 
-    /**
-     * Builds a parent→children forest from [rows]. A row folds under its parent only
-     * when the parent is also in [rows]; otherwise it's promoted to a root and flagged
-     * [InboxThreadNode.isOrphanedSubagent]. Parent cycles are broken by promoting
-     * every member of the cycle.
-     */
-    fun buildForest(rows: List<InboxRow>): List<InboxThreadNode> {
-        if (rows.isEmpty()) return emptyList()
-        val byId = HashMap<String, InboxRow>(rows.size * 2)
-        for (row in rows) byId[row.threadId] = row
+    /** Live work is not settled, as on the desktop: a running thread would vanish mid-run. */
+    fun canSettle(row: InboxRow): Boolean = !row.isLiveWorking && !row.isNeedsInput
 
-        // Effective parent: only when the parent is present and isn't the row itself.
-        val effectiveParent = HashMap<String, String>()
+    /** Settled or snoozed: off the main list until asked for. */
+    fun isParked(row: InboxRow): Boolean = isSettled(row) || isSnoozed(row)
+
+    /** A fork opened beside its parent on the desktop. Never a thread of its own; search still finds it. */
+    fun isSideChat(row: InboxRow): Boolean = row.sideChatOf != null
+
+    /**
+     * The one rule for which rows are threads of their own and where they go.
+     *
+     * 1. Side chats are dropped.
+     * 2. A subagent nests under its parent when the parent is on the list, unless the
+     *    parent is parked and the subagent is not (an open subagent never hides on a
+     *    closed shelf). Members of a parent cycle stand on their own.
+     * 3. Every remaining row goes on the shelf named by `row.state`, exactly as the
+     *    server sent it. Settled is ordered by most recently settled; the other
+     *    shelves keep the server's order.
+     */
+    fun shelve(rows: List<InboxRow>): Shelved {
+        val listed = ArrayList<InboxRow>(rows.size)
+        val byId = HashMap<String, InboxRow>(rows.size * 2)
         for (row in rows) {
-            val pid = row.parentThreadId ?: continue
-            if (pid != row.threadId && byId.containsKey(pid)) effectiveParent[row.threadId] = pid
+            if (isSideChat(row)) continue
+            listed += row
+            byId[row.threadId] = row
         }
-        breakCycles(effectiveParent)
+        val parentOf = HashMap<String, String>()
+        for (row in listed) {
+            val pid = row.parentThreadId ?: continue
+            val parent = byId[pid] ?: continue
+            if (pid == row.threadId) continue
+            if (isParked(parent) && !isParked(row)) continue
+            parentOf[row.threadId] = pid
+        }
+        breakCycles(parentOf)
 
         val childrenOf = HashMap<String, MutableList<InboxRow>>()
-        val roots = ArrayList<InboxRow>()
-        for (row in rows) {
-            val pid = effectiveParent[row.threadId]
-            if (pid == null) roots += row else childrenOf.getOrPut(pid) { ArrayList(2) } += row
+        for (row in listed) {
+            val pid = parentOf[row.threadId] ?: continue
+            childrenOf.getOrPut(pid) { ArrayList(2) } += row
         }
-
         fun build(row: InboxRow, isRoot: Boolean): InboxThreadNode {
             val kids = childrenOf[row.threadId]
             if (kids.isNullOrEmpty()) {
-                return InboxThreadNode(
-                    row = row,
-                    isOrphanedSubagent = isRoot && row.parentThreadId != null,
-                )
+                return InboxThreadNode(row = row, isOrphanedSubagent = isRoot && row.parentThreadId != null)
             }
             val childNodes = kids.sortedWith(CHILD_ORDER).map { build(it, isRoot = false) }
             var needs = 0
@@ -232,8 +285,35 @@ object InboxOrganizer {
                 isOrphanedSubagent = isRoot && row.parentThreadId != null,
             )
         }
-        return roots.map { build(it, isRoot = true) }
+
+        val pinned = ArrayList<InboxThreadNode>()
+        val inbox = ArrayList<InboxThreadNode>()
+        val working = ArrayList<InboxThreadNode>()
+        val snoozed = ArrayList<InboxThreadNode>()
+        val settled = ArrayList<InboxThreadNode>()
+        for (row in listed) {
+            if (parentOf.containsKey(row.threadId)) continue
+            val node = build(row, isRoot = true)
+            when (row.state) {
+                InboxState.PINNED -> pinned += node
+                InboxState.WORKING -> working += node
+                InboxState.SNOOZED -> snoozed += node
+                InboxState.SETTLED -> settled += node
+                InboxState.INBOX, InboxState.UNKNOWN -> inbox += node
+            }
+        }
+        settled.sortWith(SETTLED_ORDER)
+        return Shelved(pinned, inbox, working, snoozed, settled)
     }
+
+    /** The result of [shelve]: top-level threads per shelf, subagents nested inside. */
+    data class Shelved(
+        val pinned: List<InboxThreadNode>,
+        val inbox: List<InboxThreadNode>,
+        val working: List<InboxThreadNode>,
+        val snoozed: List<InboxThreadNode>,
+        val settled: List<InboxThreadNode>,
+    )
 
     private fun breakCycles(parent: HashMap<String, String>) {
         // 0 = unvisited, 1 = on current path, 2 = done
@@ -258,96 +338,80 @@ object InboxOrganizer {
         for (id in inCycle) parent.remove(id)
     }
 
-    /** Needs input first, then running, then most recent. */
+    /** Needs input first, then running, then open, then settled; most recent first in each. */
     private val CHILD_ORDER: Comparator<InboxRow> = compareBy<InboxRow> {
         when {
             it.isNeedsInput -> 0
             it.isLiveWorking -> 1
+            isSettled(it) -> 3
             else -> 2
         }
     }.thenByDescending { it.lastActivityAt }
 
-    private val RECENT_FIRST: Comparator<InboxThreadNode> =
-        compareByDescending<InboxThreadNode> { it.row.lastActivityAt }.thenBy { it.row.threadId }
+    private val SETTLED_ORDER: Comparator<InboxThreadNode> =
+        compareByDescending<InboxThreadNode> { it.row.settledAt ?: it.row.lastActivityAt }.thenBy { it.row.threadId }
 
     /**
-     * Splits the inbox into Needs You / Pinned / Running Now / Ready & Active.
+     * The inbox screen's shelves, from [shelve].
      *
-     * - Settled rows never appear. Snoozed rows appear only when they need input.
-     * - Every non-settled NEEDS_INPUT row is in Needs You, including subagents folded
-     *   under a parent (which also count toward the parent's badge).
-     * - A pending agent request pulls its thread into Needs You. Requests with no
-     *   visible thread get their own card.
-     * - [profileFilter] narrows only Ready & Active. Needs You is never filtered.
+     * - Needs you is drawn from the pinned, inbox and working shelves and their open
+     *   subagents; a settled, snoozed or side-chat row never reaches it.
+     * - A pending agent request marks its thread as needing the person when that thread
+     *   is on one of those shelves. Any other pending request gets a card of its own.
+     * - [profileFilter] narrows every shelf. Needs you is never filtered.
      */
     fun organize(
         inbox: InboxListResponse,
         requests: List<AgentRequestItem> = emptyList(),
         profileFilter: String? = null,
         patches: Map<String, RowPatch> = emptyMap(),
-    ): InboxSections {
+    ): InboxShelves {
         val rows = applyPatches(inbox.rows, patches)
         val profileNames = profileNameMap(inbox.profiles)
+        val shelved = shelve(rows)
 
-        val visible = ArrayList<InboxRow>(rows.size)
-        var snoozed = 0
+        // Every row on an open shelf, subagents included, with its parent's title.
+        val openNodes = LinkedHashMap<String, InboxThreadNode>()
+        val parentTitle = HashMap<String, String>()
         var live = 0
-        for (row in rows) {
-            when {
-                isSettled(row) -> Unit
-                isSnoozed(row) -> snoozed++
-                else -> {
-                    visible += row
-                    if (row.isLiveWorking) live++
-                }
+        fun index(node: InboxThreadNode) {
+            if (isParked(node.row)) return
+            openNodes[node.threadId] = node
+            if (node.row.isLiveWorking) live++
+            for (child in node.children) {
+                parentTitle[child.threadId] = node.row.displayTitle
+                index(child)
             }
         }
-        val forest = buildForest(visible)
-        val byId = HashMap<String, InboxRow>(rows.size * 2)
-        for (row in rows) byId[row.threadId] = row
+        shelved.pinned.forEach(::index)
+        shelved.inbox.forEach(::index)
+        shelved.working.forEach(::index)
 
-        val pendingRequests = requests.filter(::isPendingRequest)
         val requestsByThread = HashMap<String, MutableList<AgentRequestItem>>()
         val unmatchedRequests = ArrayList<AgentRequestItem>()
-        for (req in pendingRequests) {
+        for (req in requests) {
+            if (!isPendingRequest(req)) continue
             val tid = req.threadId
-            val row = tid?.let { byId[it] }
-            if (row == null || isSettled(row)) {
-                unmatchedRequests += req
-            } else {
+            if (tid != null && openNodes.containsKey(tid)) {
                 requestsByThread.getOrPut(tid) { ArrayList(1) } += req
+            } else {
+                unmatchedRequests += req
             }
         }
 
-        // Needs You: every node in the forest (any depth) that needs input or has a request,
-        // plus snoozed rows that need input.
         val needsYou = ArrayList<NeedsYouItem>()
-        val nodeById = HashMap<String, InboxThreadNode>(visible.size * 2)
-        fun index(node: InboxThreadNode) {
-            nodeById[node.threadId] = node
-            node.children.forEach(::index)
-        }
-        forest.forEach(::index)
-
-        fun needsYouItemFor(row: InboxRow, node: InboxThreadNode?): NeedsYouItem {
-            val parentTitle = row.parentThreadId?.let { byId[it]?.displayTitle }
-            return NeedsYouItem(
+        val needsIds = HashSet<String>()
+        for (node in openNodes.values) {
+            val row = node.row
+            if (!row.isNeedsInput && !requestsByThread.containsKey(row.threadId)) continue
+            needsIds += row.threadId
+            needsYou += NeedsYouItem(
                 key = "needs:${row.threadId}",
                 row = row,
                 node = node,
-                parentTitle = parentTitle,
+                parentTitle = parentTitle[row.threadId],
                 requests = requestsByThread[row.threadId].orEmpty(),
             )
-        }
-        for (row in visible) {
-            if (row.isNeedsInput || requestsByThread.containsKey(row.threadId)) {
-                needsYou += needsYouItemFor(row, nodeById[row.threadId])
-            }
-        }
-        for (row in rows) {
-            if (isSnoozed(row) && (row.isNeedsInput || requestsByThread.containsKey(row.threadId))) {
-                needsYou += needsYouItemFor(row, InboxThreadNode(row))
-            }
         }
         needsYou.sortWith(compareByDescending<NeedsYouItem> { it.row?.lastActivityAt ?: 0L }.thenBy { it.key })
         for (req in unmatchedRequests) {
@@ -360,45 +424,26 @@ object InboxOrganizer {
             )
         }
 
-        val pinned = ArrayList<InboxThreadNode>()
-        val running = ArrayList<InboxThreadNode>()
-        val readyAll = ArrayList<InboxThreadNode>()
-        for (node in forest) {
-            val row = node.row
-            when {
-                isPinned(row) -> pinned += node
-                row.isNeedsInput || requestsByThread.containsKey(row.threadId) -> Unit // lives in Needs You
-                row.isLiveWorking -> running += node
-                else -> readyAll += node
-            }
-        }
-        pinned.sortWith(RECENT_FIRST)
-        running.sortWith(
-            compareBy<InboxThreadNode> { it.row.workingSince ?: Long.MAX_VALUE }
-                .thenByDescending { it.row.lastActivityAt }
-                .thenBy { it.row.threadId },
-        )
-        readyAll.sortWith(RECENT_FIRST)
+        fun mine(nodes: List<InboxThreadNode>): List<InboxThreadNode> =
+            if (profileFilter == null) nodes else nodes.filter { it.row.profileId == profileFilter }
+        val pinned = mine(shelved.pinned)
+        val main = mine(shelved.inbox)
 
-        val chips = profileChips(visible, inbox.profiles, profileNames, profileFilter)
-        val ready = if (profileFilter == null) readyAll else readyAll.filter { it.row.profileId == profileFilter }
-
-        return InboxSections(
-            needsYou = needsYou,
+        return InboxShelves(
             pinned = pinned,
-            running = running,
-            ready = ready,
-            profileChips = chips,
+            inbox = main,
+            working = mine(shelved.working),
+            snoozed = mine(shelved.snoozed),
+            settled = mine(shelved.settled),
+            needsYou = needsYou,
+            pinnedBelow = if (needsIds.isEmpty()) pinned else pinned.filterNot { it.threadId in needsIds },
+            inboxBelow = if (needsIds.isEmpty()) main else main.filterNot { it.threadId in needsIds },
+            profileChips = profileChips(rows, inbox.profiles, profileNames, profileFilter),
             profileFilter = profileFilter,
             profileNames = profileNames,
-            activeCount = visible.size,
-            snoozedCount = snoozed,
             liveCount = live,
         )
     }
-
-    /** True for statuses the Ready section treats as "finished, look at me". */
-    fun isReadyStatus(status: InboxStatus?): Boolean = status in READY_STATUSES
 
     fun profileNameMap(profiles: List<InboxProfile>): Map<String, String> {
         val map = HashMap<String, String>(profiles.size * 2)
@@ -407,53 +452,39 @@ object InboxOrganizer {
     }
 
     /**
-     * Profiles that have visible threads, most recently used first, capped at
-     * [MAX_PROFILE_CHIPS]. The selected profile is always kept.
+     * Profiles that have threads (side chats aside), most recently used first, capped
+     * at [MAX_PROFILE_CHIPS]. The selected profile is always kept.
      */
     fun profileChips(
-        visible: List<InboxRow>,
+        rows: List<InboxRow>,
         profiles: List<InboxProfile>,
         names: Map<String, String> = profileNameMap(profiles),
         selected: String? = null,
     ): List<ProfileChip> {
-        class Acc(var needs: Int = 0, var running: Int = 0, var unread: Int = 0, var latest: Long = 0L)
-        val acc = LinkedHashMap<String, Acc>()
-        for (row in visible) {
-            val a = acc.getOrPut(row.profileId) { Acc() }
-            if (row.isNeedsInput) a.needs++
-            if (row.isLiveWorking) a.running++
-            if (isUnread(row)) a.unread++
-            if (row.lastActivityAt > a.latest) a.latest = row.lastActivityAt
+        val latest = LinkedHashMap<String, Long>()
+        for (row in rows) {
+            if (isSideChat(row)) continue
+            val seen = latest[row.profileId]
+            if (seen == null || row.lastActivityAt > seen) latest[row.profileId] = row.lastActivityAt
         }
-        val lastUsed = HashMap<String, Long>()
-        for (p in profiles) p.lastUsedAt?.let { lastUsed[p.profileId] = it }
-        val ordered = acc.entries.sortedWith(
-            compareByDescending<Map.Entry<String, Acc>> { maxOf(lastUsed[it.key] ?: 0L, it.value.latest) }
-                .thenBy { it.key },
-        )
+        for (p in profiles) {
+            val used = p.lastUsedAt ?: continue
+            val seen = latest[p.profileId] ?: continue
+            if (used > seen) latest[p.profileId] = used
+        }
+        val ordered = latest.entries.sortedWith(
+            compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key },
+        ).map { it.key }
         val chosen = ordered.take(MAX_PROFILE_CHIPS).toMutableList()
-        if (selected != null && chosen.none { it.key == selected }) {
-            ordered.firstOrNull { it.key == selected }?.let { chosen += it }
-        }
-        val chips = chosen.map { (id, a) ->
-            ProfileChip(
-                profileId = id,
-                displayName = names[id] ?: id,
-                needsInputCount = a.needs,
-                runningCount = a.running,
-                unreadCount = a.unread,
-            )
-        }
-        if (selected != null && chips.none { it.profileId == selected }) {
-            return chips + ProfileChip(selected, names[selected] ?: selected, 0, 0, 0)
-        }
-        return chips
+        if (selected != null && selected !in chosen) chosen += selected
+        return chosen.map { ProfileChip(it, names[it] ?: it) }
     }
 
     /**
-     * A profile's own threads for one [segment], with the same subagent folding as
-     * the inbox. Active is sorted needs-input first, then running, then most recent.
-     * Settled is sorted by most recently settled.
+     * A profile's own threads for one [segment], dealt by [shelve] like the inbox:
+     * side chats hidden, subagents nested. Active is everything not settled and not
+     * pinned (snoozed rows carry their label), needs-input first, then running, then
+     * most recent. Settled is sorted by most recently settled.
      */
     fun organizeProfile(
         rows: List<InboxRow>,
@@ -461,54 +492,36 @@ object InboxOrganizer {
         segment: ProfileSegment,
         patches: Map<String, RowPatch> = emptyMap(),
     ): List<InboxThreadNode> {
-        val patched = applyPatches(rows, patches)
-        val mine = patched.filter { it.profileId == profileId }
-        val inSegment = mine.filter {
-            when (segment) {
-                ProfileSegment.ACTIVE -> !isSettled(it) && !isPinned(it)
-                ProfileSegment.PINNED -> isPinned(it)
-                ProfileSegment.SETTLED -> isSettled(it)
-            }
-        }
-        val forest = buildForest(inSegment)
+        val shelved = shelve(applyPatches(rows, patches))
+        fun mine(nodes: List<InboxThreadNode>) = nodes.filter { it.row.profileId == profileId }
         return when (segment) {
-            ProfileSegment.SETTLED -> forest.sortedWith(
-                compareByDescending<InboxThreadNode> { it.row.settledAt ?: it.row.lastActivityAt }
-                    .thenBy { it.row.threadId },
-            )
-            else -> forest.sortedWith(
-                compareBy<InboxThreadNode> {
-                    when {
-                        it.row.isNeedsInput || it.needsInputChildCount > 0 -> 0
-                        it.row.isLiveWorking -> 1
-                        else -> 2
-                    }
-                }.then(RECENT_FIRST),
-            )
+            ProfileSegment.SETTLED -> mine(shelved.settled)
+            ProfileSegment.PINNED -> mine(shelved.pinned).sortedWith(ACTIVE_ORDER)
+            ProfileSegment.ACTIVE ->
+                (mine(shelved.inbox) + mine(shelved.working) + mine(shelved.snoozed)).sortedWith(ACTIVE_ORDER)
         }
     }
 
-    /** Segment counts for one profile, for the segmented control labels. */
+    private val ACTIVE_ORDER: Comparator<InboxThreadNode> = compareBy<InboxThreadNode> {
+        when {
+            it.row.isNeedsInput || it.needsInputChildCount > 0 -> 0
+            it.row.isLiveWorking -> 1
+            else -> 2
+        }
+    }.thenByDescending { it.row.lastActivityAt }.thenBy { it.row.threadId }
+
+    /** Segment counts for one profile: the number of rows each segment lists. */
     fun profileSegmentCounts(
         rows: List<InboxRow>,
         profileId: String,
         patches: Map<String, RowPatch> = emptyMap(),
     ): Map<ProfileSegment, Int> {
-        var active = 0
-        var pinned = 0
-        var settled = 0
-        for (row in applyPatches(rows, patches)) {
-            if (row.profileId != profileId) continue
-            when {
-                isSettled(row) -> settled++
-                isPinned(row) -> pinned++
-                else -> active++
-            }
-        }
+        val shelved = shelve(applyPatches(rows, patches))
+        fun mine(nodes: List<InboxThreadNode>) = nodes.count { it.row.profileId == profileId }
         return mapOf(
-            ProfileSegment.ACTIVE to active,
-            ProfileSegment.PINNED to pinned,
-            ProfileSegment.SETTLED to settled,
+            ProfileSegment.ACTIVE to mine(shelved.inbox) + mine(shelved.working) + mine(shelved.snoozed),
+            ProfileSegment.PINNED to mine(shelved.pinned),
+            ProfileSegment.SETTLED to mine(shelved.settled),
         )
     }
 
@@ -521,7 +534,7 @@ object InboxOrganizer {
     }
 
     /**
-     * Instant local search over every cached row, settled ones included. Every
+     * Instant local search over every cached row, settled ones and side chats included. Every
      * whitespace-separated term must appear in the title or worktree branch
      * (case-insensitive). A blank query lists everything that passes the filters.
      */
@@ -535,6 +548,8 @@ object InboxOrganizer {
         val terms = query.trim().lowercase().split(WHITESPACE).filter { it.isNotEmpty() }
         val out = ArrayList<InboxRow>()
         for (row in applyPatches(rows, patches)) {
+            // A side chat is found by searching for it, never by browsing.
+            if (terms.isEmpty() && isSideChat(row)) continue
             if (profileFilter != null && row.profileId != profileFilter) continue
             if (!matchesArchiveFilter(row, filter)) continue
             if (terms.isNotEmpty()) {

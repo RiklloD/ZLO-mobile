@@ -65,6 +65,7 @@ import com.zlo.mobile.core.model.InboxState
 import com.zlo.mobile.core.model.InboxStatus
 import com.zlo.mobile.core.ui.components.formatRelativeTime
 import com.zlo.mobile.core.ui.theme.ZloTheme
+import com.zlo.mobile.feature.inbox.domain.InboxOrganizer
 import com.zlo.mobile.feature.inbox.domain.SnoozeOption
 import com.zlo.mobile.feature.inbox.state.InboxMessage
 import com.zlo.mobile.feature.inbox.state.ThreadAction
@@ -228,7 +229,7 @@ private fun ThreadActionsSheet(
                     color = c.textSecondary,
                 )
             }
-            if (row.state != InboxState.SETTLED) {
+            if (InboxOrganizer.canSettle(row) && !InboxOrganizer.isParked(row)) {
                 Text("Swipe left to settle. Press and hold for these actions.",
                     Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
@@ -265,7 +266,7 @@ private fun ThreadActionsSheet(
             }
             if (row.state == InboxState.SETTLED) {
                 ActionRow(Icons.Rounded.Unarchive, "Move back to Inbox", onClick = { onAction(ThreadAction.Unsettle) })
-            } else {
+            } else if (InboxOrganizer.canSettle(row)) {
                 ActionRow(Icons.Rounded.Archive, "Settle", onClick = { onAction(ThreadAction.Settle) })
             }
             if (row.status == InboxStatus.DONE || row.status == InboxStatus.WOKE) {

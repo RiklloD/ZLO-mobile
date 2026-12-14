@@ -11,7 +11,7 @@ import com.zlo.mobile.core.model.ProfileInfo
 import com.zlo.mobile.core.model.StreamStatus
 import com.zlo.mobile.feature.inbox.domain.ArchiveFilter
 import com.zlo.mobile.feature.inbox.domain.InboxOrganizer
-import com.zlo.mobile.feature.inbox.domain.InboxSections
+import com.zlo.mobile.feature.inbox.domain.InboxShelves
 import com.zlo.mobile.feature.inbox.domain.InboxThreadNode
 import com.zlo.mobile.feature.inbox.domain.ProfileCardModel
 import com.zlo.mobile.feature.inbox.domain.ProfileDirectory
@@ -19,6 +19,7 @@ import com.zlo.mobile.feature.inbox.domain.ProfileSectionModel
 import com.zlo.mobile.feature.inbox.domain.ProfileSegment
 import com.zlo.mobile.feature.inbox.domain.SearchMerge
 import com.zlo.mobile.feature.inbox.domain.SearchResultItem
+import com.zlo.mobile.feature.inbox.domain.Shelf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -90,6 +91,41 @@ abstract class InboxBaseViewModel(protected val container: AppContainer) : ViewM
             refreshFailed.value = requests.await().isFailure || failed
         }
     }
+
+    /**
+     * Keeps the screen in step with the computer while it is started: a full refresh on
+     * entry, when the inbox stream goes LIVE and when the connection comes back. While
+     * this collects the stream, the repository re-reads the inbox on every `Changed`
+     * hint (a settle on the Mac, a run ending), so only the agent requests are fetched
+     * here. Cancelled, and the stream released, when the screen stops.
+     */
+    suspend fun runLiveSync() = coroutineScope {
+        val full = Channel<Unit>(Channel.CONFLATED)
+        full.trySend(Unit)
+        launch {
+            for (unused in full) {
+                runCatching { refreshNow() }
+                delay(400)
+            }
+        }
+        launch {
+            repository.observeInboxEvents().collect { event ->
+                when (event) {
+                    is InboxStreamEvent.Changed -> repository.refreshAgentRequests()
+                    is InboxStreamEvent.StatusChanged -> if (event.status == StreamStatus.LIVE) full.trySend(Unit)
+                    else -> Unit
+                }
+            }
+        }
+        launch {
+            container.connectionStore.connectionStatus
+                .map { it is ConnectionStatus.Live }
+                .distinctUntilChanged()
+                .drop(1)
+                .filter { it }
+                .collect { full.trySend(Unit) }
+        }
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -98,11 +134,18 @@ class InboxHomeViewModel(container: AppContainer) : InboxBaseViewModel(container
     private val _profileFilter = MutableStateFlow<String?>(null)
     val profileFilter: StateFlow<String?> = _profileFilter.asStateFlow()
 
+    private val _shelf = MutableStateFlow(Shelf.INBOX)
+    val shelf: StateFlow<Shelf> = _shelf.asStateFlow()
+
+    /** The Working shelf on the Inbox list is folded until asked for, as on the desktop. */
+    private val _workingOpen = MutableStateFlow(false)
+    val workingOpen: StateFlow<Boolean> = _workingOpen.asStateFlow()
+
     private val _expanded = MutableStateFlow<Set<String>>(emptySet())
     val expanded: StateFlow<Set<String>> = _expanded.asStateFlow()
 
     /** Organized off the main thread; recomputed only when an input actually changes. */
-    val sections: StateFlow<InboxSections?> = combine(
+    val shelves: StateFlow<InboxShelves?> = combine(
         repository.inboxState,
         repository.pendingAgentRequests,
         _profileFilter,
@@ -119,42 +162,16 @@ class InboxHomeViewModel(container: AppContainer) : InboxBaseViewModel(container
         _profileFilter.value = profileId
     }
 
-    fun toggleExpanded(threadId: String) {
-        _expanded.update { if (threadId in it) it - threadId else it + threadId }
+    fun setShelf(shelf: Shelf) {
+        _shelf.value = shelf
     }
 
-    /**
-     * Keeps the inbox fresh while the screen is started: an initial refresh, then a
-     * refetch on every `Changed` hint, on the inbox stream going LIVE, and when the
-     * connection becomes Live again. Bursts are coalesced to one fetch per 400 ms.
-     * Cancelled (and the stream released) when the screen stops.
-     */
-    suspend fun runLiveSync() = coroutineScope {
-        val signal = Channel<Unit>(Channel.CONFLATED)
-        signal.trySend(Unit)
-        launch {
-            for (unused in signal) {
-                runCatching { refreshNow() }
-                delay(400)
-            }
-        }
-        launch {
-            repository.observeInboxEvents().collect { event ->
-                when (event) {
-                    is InboxStreamEvent.Changed -> signal.trySend(Unit)
-                    is InboxStreamEvent.StatusChanged -> if (event.status == StreamStatus.LIVE) signal.trySend(Unit)
-                    else -> Unit
-                }
-            }
-        }
-        launch {
-            container.connectionStore.connectionStatus
-                .map { it is ConnectionStatus.Live }
-                .distinctUntilChanged()
-                .drop(1)
-                .filter { it }
-                .collect { signal.trySend(Unit) }
-        }
+    fun toggleWorking() {
+        _workingOpen.update { !it }
+    }
+
+    fun toggleExpanded(threadId: String) {
+        _expanded.update { if (threadId in it) it - threadId else it + threadId }
     }
 }
 
@@ -170,10 +187,6 @@ class ProfilesViewModel(container: AppContainer) : InboxBaseViewModel(container)
     ) { inbox, infoList, patches -> ProfileDirectory.build(inbox, infoList, patches) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    init {
-        refresh(showIndicator = false)
-    }
 
     fun requestIcons(list: List<ProfileSectionModel>) {
         list.forEach { s -> s.profiles.forEach { icons.request(it.profileId, it.iconRevision) } }
@@ -225,10 +238,6 @@ class ProfileDetailViewModel(
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-
-    init {
-        refresh(showIndicator = false)
-    }
 
     fun setSegment(segment: ProfileSegment) {
         _segment.value = segment

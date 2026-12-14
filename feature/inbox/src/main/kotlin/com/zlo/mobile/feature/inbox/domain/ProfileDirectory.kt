@@ -1,7 +1,6 @@
 package com.zlo.mobile.feature.inbox.domain
 
 import com.zlo.mobile.core.model.InboxListResponse
-import com.zlo.mobile.core.model.InboxRow
 import com.zlo.mobile.core.model.ProfileInfo
 
 data class ProfileCardModel(
@@ -47,10 +46,11 @@ object ProfileDirectory {
         class Counts(var needs: Int = 0, var running: Int = 0, var total: Long = 0, var latest: Long = 0)
         val counts = HashMap<String, Counts>()
         for (row in rows) {
+            if (InboxOrganizer.isSideChat(row)) continue
             val c = counts.getOrPut(row.profileId) { Counts() }
             c.total++
             if (row.lastActivityAt > c.latest) c.latest = row.lastActivityAt
-            if (InboxOrganizer.isSettled(row)) continue
+            if (InboxOrganizer.isParked(row)) continue
             if (row.isNeedsInput) c.needs++
             if (row.isLiveWorking) c.running++
         }
@@ -105,8 +105,4 @@ object ProfileDirectory {
             "…/" + parts.takeLast(2).joinToString("/")
         }
     }
-
-    /** Active (non-settled) rows for [profileId]; used for header counts. */
-    fun activeRows(rows: List<InboxRow>, profileId: String): List<InboxRow> =
-        rows.filter { it.profileId == profileId && !InboxOrganizer.isSettled(it) }
 }

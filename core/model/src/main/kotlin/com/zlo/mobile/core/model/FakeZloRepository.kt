@@ -14,7 +14,8 @@ import java.util.UUID
 /**
  * Rich in-memory fake repository for unit tests, Compose previews, and offline UI development.
  */
-class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, ConnectionStore, PairingService, DraftStore, MonitorPreferencesStore {
+/** [settledExtra] adds that many settled threads, to see a long Settled shelf. */
+class FakeZloRepository(emptyInbox: Boolean = false, settledExtra: Int = 0) : ZloRepository, ConnectionStore, PairingService, DraftStore, MonitorPreferencesStore {
     private val now = System.currentTimeMillis()
 
     private val defaultEnv = SavedEnvironment(
@@ -145,7 +146,109 @@ class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, Connection
             lastActivityAt = now - 86_400_000,
             settledAt = now - 80_000_000,
         ),
-    )
+        InboxRow(
+            threadId = "th-working-guide",
+            title = "Rewrite the pairing guide",
+            profileId = "ironclaw-builder",
+            state = InboxState.WORKING,
+            status = InboxStatus.WORKING,
+            engines = listOf(InboxEngine("codex", "codex", "gpt-6.3-astra")),
+            lastActivityAt = now - 20_000,
+            workingSince = now - 41_000,
+        ),
+        InboxRow(
+            threadId = "th-inbox-plan",
+            title = "Plan the 1.4 milestones",
+            profileId = "zlo-mobile",
+            state = InboxState.INBOX,
+            status = null,
+            engines = listOf(InboxEngine("claude-cli", "claude-cli", "claude-opus-5-5")),
+            lastActivityAt = now - 7_200_000,
+        ),
+        InboxRow(
+            threadId = "th-side-chat",
+            title = "Side chat",
+            profileId = "thesis",
+            state = InboxState.INBOX,
+            status = null,
+            engines = listOf(InboxEngine("claude-cli", "claude-cli", "claude-opus-5-5")),
+            lastActivityAt = now - 1_800_000,
+            sideChatOf = "th-thesis-draft",
+        ),
+        InboxRow(
+            threadId = "th-snoozed-costs",
+            title = "Compare hosting costs for the relay",
+            profileId = "ironclaw-builder",
+            state = InboxState.SNOOZED,
+            status = null,
+            engines = listOf(InboxEngine("claude-cli", "claude-cli", "claude-opus-5-5")),
+            lastActivityAt = now - 10_800_000,
+            snoozeUntil = now + 64_800_000,
+        ),
+        InboxRow(
+            threadId = "th-settled-notes",
+            title = "Draft the release notes for 1.2",
+            profileId = "zlo-mobile",
+            state = InboxState.SETTLED,
+            status = null,
+            engines = listOf(InboxEngine("claude-cli", "claude-cli", "claude-opus-5-5")),
+            lastActivityAt = now - 172_800_000,
+            settledAt = now - 7_200_000,
+        ),
+        InboxRow(
+            threadId = "th-settled-flaky",
+            title = "Fix the flaky reconnect test",
+            profileId = "zlo-mobile",
+            state = InboxState.SETTLED,
+            status = null,
+            engines = listOf(InboxEngine("codex", "codex", "gpt-6.3-astra")),
+            lastActivityAt = now - 260_000_000,
+            settledAt = now - 250_000_000,
+        ),
+        InboxRow(
+            threadId = "th-settled-flaky-child",
+            title = "Bisect the reconnect regression",
+            profileId = "zlo-mobile",
+            state = InboxState.SETTLED,
+            status = null,
+            engines = listOf(InboxEngine("claude-cli", "claude-cli", "claude-opus-5-5")),
+            lastActivityAt = now - 261_000_000,
+            settledAt = now - 250_000_000,
+            parentThreadId = "th-settled-flaky",
+        ),
+        InboxRow(
+            threadId = "th-settled-icons",
+            title = "Tidy the profile icons",
+            profileId = "ironclaw-builder",
+            state = InboxState.SETTLED,
+            status = null,
+            engines = listOf(InboxEngine("antigravity", "antigravity", "gemini-4-neon")),
+            lastActivityAt = now - 600_000_000,
+            settledAt = now - 590_000_000,
+        ),
+        InboxRow(
+            threadId = "th-settled-sources",
+            title = "Collect sources for chapter 2",
+            profileId = "thesis",
+            state = InboxState.SETTLED,
+            status = null,
+            engines = listOf(InboxEngine("claude-cli", "claude-cli", "claude-opus-5-5")),
+            lastActivityAt = now - 1_300_000_000,
+            settledAt = now - 1_290_000_000,
+        ),
+    ) + List(settledExtra) { i ->
+        InboxRow(
+            threadId = "th-settled-extra-$i",
+            title = "Settled thread ${i + 1}",
+            profileId = sampleProfiles[i % sampleProfiles.size].profileId,
+            state = InboxState.SETTLED,
+            lastActivityAt = now - 1_400_000_000 - i * 3_600_000L,
+            settledAt = now - 1_400_000_000 - i * 3_600_000L,
+        )
+    }
+
+    /** The server keeps a pin apart from the state it shows: a settled pin comes back pinned. */
+    private val pinned = sampleRows.filter { it.state == InboxState.PINNED }.mapTo(mutableSetOf()) { it.threadId }
 
     private val _inboxState = MutableStateFlow(
         InboxListResponse(
@@ -362,22 +465,35 @@ class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, Connection
     override suspend fun refreshInbox(): Result<InboxListResponse> = Result.success(_inboxState.value)
 
     override suspend fun mutateInbox(threadId: String, action: InboxAction, until: Long?): Result<InboxListResponse> {
-        val updated = _inboxState.value.rows.map { row ->
-            if (row.threadId != threadId) {
-                row
-            } else {
-                when (action) {
-                    InboxAction.PIN -> row.copy(state = InboxState.PINNED)
-                    InboxAction.UNPIN -> row.copy(state = InboxState.INBOX)
+        val rows = _inboxState.value.rows
+        if (action == InboxAction.PIN) pinned += threadId
+        if (action == InboxAction.UNPIN) pinned -= threadId
+        // A settle takes the thread's subagents with it, as the server does.
+        val settling = mutableSetOf<String>()
+        if (action == InboxAction.SETTLE) {
+            settling += threadId
+            do {
+                val before = settling.size
+                rows.forEach { if (it.parentThreadId in settling) settling += it.threadId }
+            } while (settling.size != before)
+        }
+        fun open(row: InboxRow) = if (row.threadId in pinned) InboxState.PINNED else InboxState.INBOX
+        val updated = rows.map { row ->
+            when {
+                row.threadId in settling -> row.copy(state = InboxState.SETTLED, settledAt = System.currentTimeMillis())
+                row.threadId != threadId -> row
+                else -> when (action) {
+                    InboxAction.PIN, InboxAction.UNPIN ->
+                        if (row.state == InboxState.PINNED || row.state == InboxState.INBOX) row.copy(state = open(row)) else row
                     InboxAction.SNOOZE -> row.copy(state = InboxState.SNOOZED, snoozeUntil = until)
-                    InboxAction.WAKE -> row.copy(state = InboxState.INBOX, snoozeUntil = null)
-                    InboxAction.SETTLE -> row.copy(state = InboxState.SETTLED, settledAt = System.currentTimeMillis())
-                    InboxAction.UNSETTLE -> row.copy(state = InboxState.INBOX, settledAt = null)
+                    InboxAction.WAKE -> row.copy(state = open(row), snoozeUntil = null)
+                    InboxAction.UNSETTLE -> row.copy(state = open(row), settledAt = null)
                     InboxAction.VISIT -> if (row.status == InboxStatus.DONE || row.status == InboxStatus.WOKE) {
                         row.copy(status = null)
                     } else {
                         row
                     }
+                    InboxAction.SETTLE -> row
                 }
             }
         }

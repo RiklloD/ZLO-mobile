@@ -10,6 +10,7 @@ import com.zlo.mobile.feature.inbox.domain.RowPatch
 import com.zlo.mobile.feature.inbox.domain.SnoozeOption
 import com.zlo.mobile.feature.inbox.domain.SnoozeTimes
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface ThreadAction {
     data object Pin : ThreadAction
@@ -30,7 +32,8 @@ sealed interface ThreadAction {
     data object Delete : ThreadAction
 }
 
-data class UndoSpec(val threadId: String, val action: ThreadAction)
+/** [restore] is where the row sat before, so Undo puts it straight back there on screen. */
+data class UndoSpec(val threadId: String, val action: ThreadAction, val restore: InboxState? = null)
 
 /** A snackbar message, optionally with an Undo that applies [undo]. */
 data class InboxMessage(
@@ -60,7 +63,7 @@ class ThreadActionsController(
         _patches.update { InboxOrganizer.prunePatches(rows, it) }
     }
 
-    fun perform(row: InboxRow, action: ThreadAction, announce: Boolean = true) {
+    fun perform(row: InboxRow, action: ThreadAction, announce: Boolean = true, restore: InboxState? = null) {
         val threadId = row.threadId
         val now = clock()
         val (patch, request) = when (action) {
@@ -72,17 +75,20 @@ class ThreadActionsController(
             }
             ThreadAction.Wake -> RowPatch(state = InboxState.INBOX) to Req(InboxAction.WAKE)
             ThreadAction.Settle -> RowPatch(state = InboxState.SETTLED) to Req(InboxAction.SETTLE)
-            ThreadAction.Unsettle -> RowPatch(state = InboxState.INBOX) to Req(InboxAction.UNSETTLE)
+            ThreadAction.Unsettle -> RowPatch(state = restore ?: InboxState.INBOX) to Req(InboxAction.UNSETTLE)
             ThreadAction.MarkRead -> RowPatch(markRead = true) to Req(InboxAction.VISIT)
             ThreadAction.Delete -> RowPatch(deleted = true) to null
         }
         _patches.update { it + (threadId to patch) }
 
         scope.launch {
-            val result: Result<InboxListResponse?> = if (request == null) {
-                repository.deleteThread(threadId).map { null }
-            } else {
-                repository.mutateInbox(threadId, request.action, request.until).map { it }
+            // Leaving the screen must not cancel a change the person already saw happen.
+            val result: Result<InboxListResponse?> = withContext(NonCancellable) {
+                if (request == null) {
+                    repository.deleteThread(threadId).map { null }
+                } else {
+                    repository.mutateInbox(threadId, request.action, request.until).map { it }
+                }
             }
             result.fold(
                 onSuccess = { response ->
@@ -99,7 +105,8 @@ class ThreadActionsController(
                     }
                     _messages.trySend(
                         InboxMessage(
-                            text = "Couldn't ${verb(action)} “${row.displayTitle.take(40)}”: ${e.message ?: "network error"}",
+                            text = "Couldn't ${verb(action)} “${row.displayTitle.take(40)}”, so it was put back: " +
+                                (e.message ?: "network error"),
                             isError = true,
                         ),
                     )
@@ -108,7 +115,7 @@ class ThreadActionsController(
         }
     }
 
-    fun undo(spec: UndoSpec, row: InboxRow) = perform(row, spec.action, announce = false)
+    fun undo(spec: UndoSpec, row: InboxRow) = perform(row, spec.action, announce = false, restore = spec.restore)
 
     private data class Req(val action: InboxAction, val until: Long? = null)
 
@@ -125,9 +132,10 @@ class ThreadActionsController(
     private fun successMessage(row: InboxRow, action: ThreadAction): InboxMessage? {
         val title = row.displayTitle.take(40)
         return when (action) {
+            // A settle keeps the pin on the server, so unsettle alone brings a pinned thread back pinned.
             ThreadAction.Settle -> InboxMessage(
                 "Settled “$title”",
-                UndoSpec(row.threadId, if (row.state == InboxState.PINNED) ThreadAction.Pin else ThreadAction.Unsettle),
+                UndoSpec(row.threadId, ThreadAction.Unsettle, row.state.takeIf { it == InboxState.PINNED }),
             )
             is ThreadAction.Snooze -> InboxMessage(
                 "Snoozed · ${action.option.label.lowercase()}",

@@ -77,6 +77,7 @@ internal fun ProfilesDirectory(
     val fabExpanded by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
 
     LaunchedEffect(sections) { sections?.let(vm::requestIcons) }
+    LiveInboxSync(vm)
 
     Scaffold(
         containerColor = ZloTheme.colors.surfaceCanvas,
@@ -196,6 +197,7 @@ internal fun ProfileDetail(
     val fabExpanded by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
     var limit by rememberSaveable(segment) { mutableIntStateOf(PAGE_SIZE) }
 
+    LiveInboxSync(vm)
     InboxMessagesEffect(vm.actions.messages, snackbar, vm::undo)
     val hasLive = state?.nodes?.any { it.row.isLiveWorking || it.runningChildCount > 0 } == true
     val now = rememberTicker(hasLive)

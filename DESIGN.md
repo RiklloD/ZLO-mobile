@@ -25,6 +25,7 @@ Each name below is a PNG stem in `build/screens/`.
 
 - Pairing and hosts — `connect`, `connect-progress`, `computers`, `devices`, `monitor-settings`
 - Home — `inbox`, `inbox-light`, `inbox-empty`, `profiles`, `profile-detail`, `search`
+- Shelves — `inbox-working-open`, `inbox-working`, `inbox-snoozed`, `inbox-settled`, `inbox-settled-long`
 - Thread — `thread`, `thread-light`, `thread-approval`, `thread-failed`, `composer-keyboard`, `thread-selected`
 - Draft and models — `new-thread`, `new-thread-selected`, `picker`, `picker-light`, `picker-search`
 - Inspector — `inspector-subagents`, `inspector-queue`, `inspector-git`

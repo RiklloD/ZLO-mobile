@@ -3,6 +3,10 @@ package com.zlo.mobile.feature.inbox.domain
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 enum class SnoozeOption(val label: String) {
     ONE_HOUR("1 hour"),
@@ -25,4 +29,23 @@ object SnoozeTimes {
                 .toInstant()
                 .toEpochMilli()
         }
+
+    /** "Wakes today 18:00", "Wakes tomorrow 09:00", "Wakes Mon 09:00", then "Wakes 3 Jan 09:00". */
+    fun wakeLabel(
+        untilMillis: Long,
+        nowMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        val until = Instant.ofEpochMilli(untilMillis).atZone(zone)
+        val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+        val time = until.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
+        val day = when (val days = ChronoUnit.DAYS.between(today, until.toLocalDate())) {
+            0L -> "today"
+            1L -> "tomorrow"
+            in 2L..6L -> until.format(DateTimeFormatter.ofPattern("EEE", locale))
+            else -> until.format(DateTimeFormatter.ofPattern("d MMM", locale)).also { if (days < 0) return "Waking now" }
+        }
+        return "Wakes $day $time"
+    }
 }

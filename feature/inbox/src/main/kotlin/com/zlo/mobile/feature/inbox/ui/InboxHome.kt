@@ -1,26 +1,37 @@
 package com.zlo.mobile.feature.inbox.ui
 
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -35,30 +46,32 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zlo.mobile.core.model.AppContainer
 import com.zlo.mobile.core.model.InboxRow
 import com.zlo.mobile.core.ui.components.ZloEmptyState
-import com.zlo.mobile.core.ui.components.ZloPrimaryButton
+import com.zlo.mobile.core.ui.components.formatRelativeTime
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.inbox.domain.InboxOrganizer
-import com.zlo.mobile.feature.inbox.domain.InboxSections
+import com.zlo.mobile.feature.inbox.domain.InboxShelves
 import com.zlo.mobile.feature.inbox.domain.InboxThreadNode
+import com.zlo.mobile.feature.inbox.domain.Shelf
+import com.zlo.mobile.feature.inbox.domain.SnoozeTimes
 import com.zlo.mobile.feature.inbox.state.InboxHomeViewModel
 import com.zlo.mobile.feature.inbox.state.ReasonPreviewLoader
 import com.zlo.mobile.feature.inbox.state.ThreadAction
@@ -76,7 +89,9 @@ internal fun InboxHome(
     onNewThread: (String?) -> Unit,
 ) {
     val vm: InboxHomeViewModel = viewModel { InboxHomeViewModel(container) }
-    val sections by vm.sections.collectAsStateWithLifecycle()
+    val shelves by vm.shelves.collectAsStateWithLifecycle()
+    val shelf by vm.shelf.collectAsStateWithLifecycle()
+    val workingOpen by vm.workingOpen.collectAsStateWithLifecycle()
     val refreshing by vm.isRefreshing.collectAsStateWithLifecycle()
     val expanded by vm.expanded.collectAsStateWithLifecycle()
     val failed by vm.refreshError.collectAsStateWithLifecycle()
@@ -85,15 +100,11 @@ internal fun InboxHome(
 
     val snackbar = remember { SnackbarHostState() }
     val actionsUi = rememberThreadActionsUiState()
-    val listState = rememberLazyListState()
-    val owner = LocalLifecycleOwner.current
 
-    LaunchedEffect(owner) {
-        owner.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.runLiveSync() }
-    }
+    LiveInboxSync(vm)
     InboxMessagesEffect(vm.actions.messages, snackbar, vm::undo)
 
-    val now = rememberTicker(sections?.hasRunning == true)
+    val now = rememberTicker(shelves?.hasRunning == true)
 
     val openThread: (String) -> Unit = { id ->
         vm.rowById(id)?.takeIf(InboxOrganizer::isUnread)?.let {
@@ -102,22 +113,18 @@ internal fun InboxHome(
         onOpenThread(id)
     }
     val longPress: (InboxRow) -> Unit = { actionsUi.sheetRow = it }
-    val settle: (InboxRow) -> Unit = { vm.perform(it, ThreadAction.Settle) }
 
     Scaffold(
         containerColor = ZloTheme.colors.surfaceCanvas,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (sections?.isEmpty != true || profileFilter != null) {
-                Column {
-                    HorizontalDivider(thickness = ZloTheme.hairline, color = ZloTheme.colors.hairline)
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (sections?.isEmpty == false) "Swipe left to settle" else "", Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall, color = ZloTheme.colors.textSecondary)
-                        ZloPrimaryButton("New thread", { onNewThread(profileFilter) })
-                    }
+            Column {
+                HorizontalDivider(thickness = ZloTheme.hairline, color = ZloTheme.colors.hairline)
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ShelfTabs(shelves, shelf, vm::setShelf, Modifier.weight(1f))
+                    NewThreadButton { onNewThread(profileFilter) }
                 }
             }
         },
@@ -133,30 +140,47 @@ internal fun InboxHome(
                 onOpenSearch = onOpenSearch,
                 onOpenMonitorSettings = onOpenMonitorSettings,
             )
+            ShelfHeading(shelf, shelves, vm::setProfileFilter)
             if (failed) RefreshError { vm.refresh() }
             PullToRefreshBox(
                 isRefreshing = refreshing,
                 onRefresh = { vm.refresh() },
                 modifier = Modifier.fillMaxSize(),
             ) {
-                val s = sections
-                if (s == null || (!cachedLoaded && s.isEmpty && !failed)) {
+                val s = shelves
+                if (s == null || (!cachedLoaded && s.isInboxEmpty && s.working.isEmpty() && !failed)) {
                     SkeletonList()
-                } else {
-                    InboxList(
-                        sections = s,
-                        listState = listState,
+                } else when (shelf) {
+                    Shelf.INBOX -> InboxList(
+                        shelves = s,
+                        workingOpen = workingOpen,
                         expanded = expanded,
                         reasons = vm.reasons,
                         failed = failed,
                         now = now,
+                        onToggleWorking = vm::toggleWorking,
                         onToggleExpanded = vm::toggleExpanded,
                         onOpen = openThread,
                         onLongPress = longPress,
-                        onSettle = settle,
-                        onProfileFilter = vm::setProfileFilter,
-                        onOpenSearch = onOpenSearch,
+                        onSettle = { vm.perform(it, ThreadAction.Settle) },
                         onNewThread = { onNewThread(profileFilter) },
+                    )
+                    Shelf.WORKING -> WorkingList(s, expanded, vm.reasons, now, vm::toggleExpanded, openThread, longPress)
+                    Shelf.SNOOZED -> ParkedList(
+                        nodes = s.snoozed,
+                        names = s.profileNames,
+                        snoozed = true,
+                        onOpen = openThread,
+                        onLongPress = longPress,
+                        onBringBack = { vm.perform(it, ThreadAction.Wake) },
+                    )
+                    Shelf.SETTLED -> ParkedList(
+                        nodes = s.settled,
+                        names = s.profileNames,
+                        snoozed = false,
+                        onOpen = openThread,
+                        onLongPress = longPress,
+                        onBringBack = { vm.perform(it, ThreadAction.Unsettle) },
                     )
                 }
             }
@@ -164,6 +188,75 @@ internal fun InboxHome(
     }
 
     ThreadActionsHost(actionsUi) { row, action -> vm.perform(row, action) }
+}
+
+/**
+ * Inbox, Working, Snoozed, Settled: the same shelves the desktop sidebar deals threads
+ * onto. It sits above the tab bar so a thumb reaches it; Inbox and Working carry their
+ * count, the parked shelves only when something is there to come back.
+ */
+@Composable
+private fun ShelfTabs(shelves: InboxShelves?, selected: Shelf, onSelect: (Shelf) -> Unit, modifier: Modifier = Modifier) {
+    val c = ZloTheme.colors
+    Row(modifier.selectableGroup()) {
+        Shelf.entries.forEach { shelf ->
+            val active = shelf == selected
+            val count = shelves?.count(shelf) ?: 0
+            Column(
+                Modifier
+                    .width(IntrinsicSize.Max)
+                    .selectable(active, role = Role.Tab) { onSelect(shelf) },
+            ) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(if (active) c.textPrimary else Color.Transparent))
+                Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(shelf.label, maxLines = 1, style = MaterialTheme.typography.labelLarge,
+                        color = if (active) c.textPrimary else c.textSecondary)
+                    if (count > 0 && shelf != Shelf.SETTLED) {
+                        Text("$count", maxLines = 1, style = MaterialTheme.typography.labelSmall,
+                            color = if (shelf == Shelf.WORKING) c.statusWorking else c.textSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewThreadButton(onClick: () -> Unit) {
+    val c = ZloTheme.colors
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(c.textPrimary)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Rounded.Add, contentDescription = "New thread", tint = c.surfaceCanvas)
+    }
+}
+
+/** The shelf's name, how many threads it lists, and the profile filter that narrows every shelf. */
+@Composable
+private fun ShelfHeading(shelf: Shelf, shelves: InboxShelves?, onProfileFilter: (String?) -> Unit) {
+    val c = ZloTheme.colors
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(shelf.label, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold, color = c.textPrimary)
+        val count = shelves?.count(shelf) ?: 0
+        if (count > 0) {
+            Text("%,d".format(count), Modifier.padding(start = 10.dp, top = 4.dp),
+                style = MaterialTheme.typography.titleMedium, color = c.textSecondary)
+        }
+        Box(Modifier.weight(1f))
+        if (shelves != null && (shelves.profileChips.size > 1 || shelves.profileFilter != null)) {
+            ProfileFilter(shelves.profileChips.map { it.profileId to it.displayName },
+                shelves.profileFilter, onProfileFilter)
+        }
+    }
 }
 
 @Composable
@@ -197,139 +290,196 @@ internal fun InboxTopBar(
 
 @Composable
 private fun InboxList(
-    sections: InboxSections,
-    listState: LazyListState,
+    shelves: InboxShelves,
+    workingOpen: Boolean,
     expanded: Set<String>,
     reasons: ReasonPreviewLoader,
     failed: Boolean,
     now: () -> Long,
+    onToggleWorking: () -> Unit,
     onToggleExpanded: (String) -> Unit,
     onOpen: (String) -> Unit,
     onLongPress: (InboxRow) -> Unit,
     onSettle: (InboxRow) -> Unit,
-    onProfileFilter: (String?) -> Unit,
-    onOpenSearch: () -> Unit,
     onNewThread: () -> Unit,
 ) {
-    val c = ZloTheme.colors
-    var readyLimit by rememberSaveable(sections.profileFilter) { mutableIntStateOf(PAGE_SIZE) }
-    val names = sections.profileNames
+    val names = shelves.profileNames
+    val filterName = shelves.profileFilter?.let { names[it] ?: it }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 16.dp),
-    ) {
-        item(key = "title") {
-            ScreenHeading("Inbox")
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        if (shelves.working.isNotEmpty()) {
+            item(key = "h:working", contentType = "shelf") {
+                WorkingShelfRow(shelves.working, workingOpen, now, onToggleWorking)
+            }
+            if (workingOpen) {
+                threadCards("working", shelves.working, names, expanded, now, onToggleExpanded, onOpen,
+                    onLongPress, onSettle, reasons, showProfile = filterName == null)
+            }
         }
 
-        if (sections.isEmpty && sections.profileFilter == null) {
+        if (shelves.isInboxEmpty) {
             item(key = "empty", contentType = "empty") {
-                Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(.85f)) {
+                val parked = shelves.snoozed.size
+                Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(if (shelves.working.isEmpty()) .85f else .6f)) {
                     ZloEmptyState(
-                        title = if (failed) "Inbox unavailable" else "All clear",
-                        subtitle = if (failed) "Check your connection and pull down to refresh." else if (sections.snoozedCount > 0) {
-                            "Nothing needs you right now. ${sections.snoozedCount} snoozed thread${if (sections.snoozedCount == 1) "" else "s"} will be back later."
-                        } else {
-                            "Nothing needs you right now. Start a thread and it'll show up here."
+                        title = when {
+                            failed -> "Inbox unavailable"
+                            filterName != null -> "Nothing in $filterName"
+                            else -> "All clear"
                         },
-                        actionLabel = if (sections.snoozedCount > 0) "Search & archive" else "New thread",
-                        onAction = if (sections.snoozedCount > 0) onOpenSearch else onNewThread,
+                        subtitle = when {
+                            failed -> "Check your connection and pull down to refresh."
+                            parked > 0 -> "Nothing needs you right now. $parked snoozed thread${if (parked == 1) "" else "s"} will be back later."
+                            shelves.working.isNotEmpty() -> "Nothing needs you right now. Working threads come back here when they finish."
+                            else -> "Nothing needs you right now. Start a thread and it'll show up here."
+                        },
+                        actionLabel = "New thread",
+                        onAction = onNewThread,
                     )
                 }
             }
             return@LazyColumn
         }
 
-        if (sections.needsYou.isNotEmpty()) {
+        if (shelves.needsYou.isNotEmpty()) {
             item(key = "h:needs", contentType = "header") {
                 SectionHeader("Needs you")
             }
-            items(sections.needsYou, key = { it.key }, contentType = { "needs" }) { item ->
+            items(shelves.needsYou, key = { it.key }, contentType = { "needs" }) { item ->
                 val node = item.node
                 if (node == null) {
                     ThreadRow(null, item.requests.firstOrNull()?.title ?: "Agent request", null, now,
                         item.threadId?.let { { onOpen(it) } }, null, attention = item)
                 } else {
-                    SwipeToSettle(true, { onSettle(node.row) }, Modifier.animateItem(placementSpec = tween(180))) {
-                        ThreadCard(node, names[node.row.profileId] ?: node.row.profileId, now,
-                            node.threadId in expanded, { onToggleExpanded(node.threadId) }, onOpen, onLongPress,
-                            if (item.requests.isEmpty()) preview(node.row, reasons) else null, item)
-                    }
+                    ThreadCard(node, names[node.row.profileId] ?: node.row.profileId, now,
+                        node.threadId in expanded, { onToggleExpanded(node.threadId) }, onOpen, onLongPress,
+                        if (item.requests.isEmpty()) preview(node.row, reasons) else null, item)
                 }
             }
         }
 
-        fun group(key: String, title: String, nodes: List<InboxThreadNode>) {
+        fun group(key: String, title: String, nodes: List<InboxThreadNode>, header: Boolean) {
             if (nodes.isEmpty()) return
-            item(key = "h:$key", contentType = "header") { SectionHeader(title) }
-            threadCards(key, nodes, names, expanded, now, onToggleExpanded, onOpen, onLongPress, onSettle, reasons)
+            if (header) item(key = "h:$key", contentType = "header") { SectionHeader(title) }
+            threadCards(key, nodes, names, expanded, now, onToggleExpanded, onOpen, onLongPress, onSettle, reasons,
+                showProfile = filterName == null)
         }
-        group("running", "Running", sections.running)
-        val waiting = sections.needsYou.mapNotNull { it.threadId }.toSet()
-        group("pinned", "Pinned", sections.pinned.filterNot { it.threadId in waiting })
+        group("pinned", "Pinned", shelves.pinnedBelow, header = true)
+        // A lone list needs no title of its own: the screen already says Inbox.
+        group("inbox", "Recent", shelves.inboxBelow,
+            header = shelves.needsYou.isNotEmpty() || shelves.pinnedBelow.isNotEmpty())
+    }
+}
 
-        val filterActive = sections.profileFilter != null
-        if (sections.ready.isNotEmpty() || filterActive) {
-            item(key = "h:ready", contentType = "header") {
-                SectionHeader("Recent") {
-                    if (sections.profileChips.size > 1 || filterActive) {
-                        ProfileFilter(sections.profileChips.map { it.profileId to it.displayName },
-                            sections.profileFilter, onProfileFilter)
+/** The folded Working shelf: a count, how long the oldest run has been going, and a chevron. */
+@Composable
+private fun WorkingShelfRow(working: List<InboxThreadNode>, open: Boolean, now: () -> Long, onToggle: () -> Unit) {
+    val c = ZloTheme.colors
+    val since = remember(working) { working.mapNotNull { it.row.workingSince }.minOrNull() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = if (open) "Hide working threads" else "Show working threads", onClick = onToggle)
+            .heightIn(min = 48.dp)
+            .padding(start = 20.dp, end = 16.dp)
+            .semantics { stateDescription = if (open) "Open" else "Folded" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Timelapse, null, Modifier.size(17.dp), tint = c.statusWorking)
+        Text("Working", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleSmall,
+            color = c.textSecondary)
+        Text("${working.size}", Modifier.padding(start = 8.dp).weight(1f),
+            style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
+        if (since != null) ElapsedText(since, now, c.textSecondary)
+        Icon(if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, null,
+            Modifier.padding(start = 6.dp).size(18.dp), tint = c.textSecondary)
+    }
+}
+
+@Composable
+private fun WorkingList(
+    shelves: InboxShelves,
+    expanded: Set<String>,
+    reasons: ReasonPreviewLoader,
+    now: () -> Long,
+    onToggleExpanded: (String) -> Unit,
+    onOpen: (String) -> Unit,
+    onLongPress: (InboxRow) -> Unit,
+) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        if (shelves.working.isEmpty()) {
+            item(key = "empty", contentType = "empty") {
+                Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(.85f)) {
+                    ZloEmptyState("Nothing running", "Threads sit here while their turn runs, then come back to the inbox.")
+                }
+            }
+        }
+        threadCards("working", shelves.working, shelves.profileNames, expanded, now, onToggleExpanded, onOpen,
+            onLongPress, {}, reasons, showProfile = shelves.profileFilter == null, swipeEnabled = false)
+    }
+}
+
+/**
+ * Snoozed or settled threads: one plain line each and a way back. A settled shelf can
+ * hold thousands of rows, so the list is lazy and a row is two texts and a button: nothing
+ * is fetched for it and nothing is sorted or counted while it draws.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ParkedList(
+    nodes: List<InboxThreadNode>,
+    names: Map<String, String>,
+    snoozed: Boolean,
+    onOpen: (String) -> Unit,
+    onLongPress: (InboxRow) -> Unit,
+    onBringBack: (InboxRow) -> Unit,
+) {
+    val c = ZloTheme.colors
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        if (nodes.isEmpty()) {
+            item(key = "empty", contentType = "empty") {
+                Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(.85f)) {
+                    if (snoozed) {
+                        ZloEmptyState("Nothing snoozed", "Press and hold a thread to snooze it. It comes back at the time you pick.")
+                    } else {
+                        ZloEmptyState("Nothing settled yet", "Swipe a thread left to settle it once you're done.")
                     }
                 }
             }
-            if (sections.ready.isEmpty()) {
-                item(key = "ready-empty", contentType = "note") {
-                    Text(
-                        text = "No recent threads in ${names[sections.profileFilter] ?: "this profile"}.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = c.textSecondary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                    )
-                }
-            }
-            val visibleReady = if (sections.ready.size > readyLimit) sections.ready.subList(0, readyLimit) else sections.ready
-            threadCards(
-                keyPrefix = "ready",
-                nodes = visibleReady,
-                names = names,
-                expanded = expanded,
-                now = now,
-                onToggleExpanded = onToggleExpanded,
-                onOpen = onOpen,
-                onLongPress = onLongPress,
-                onSettle = onSettle,
-                showProfile = !filterActive,
-                reasons = reasons,
-            )
-            val remaining = sections.ready.size - visibleReady.size
-            if (remaining > 0) {
-                item(key = "show-more", contentType = "more") {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        TextButton(onClick = { readyLimit += PAGE_SIZE }) {
-                            Text("Show ${minOf(PAGE_SIZE, remaining)} more · $remaining hidden")
-                        }
-                    }
-                }
-            }
         }
-
-        if (sections.snoozedCount > 0) {
-            item(key = "snoozed-footer", contentType = "footer") {
+        items(nodes, key = { it.threadId }, contentType = { "parked" }) { node ->
+            val row = node.row
+            val whenText = if (snoozed) {
+                row.snoozeUntil?.let { SnoozeTimes.wakeLabel(it, System.currentTimeMillis()) } ?: "Snoozed"
+            } else {
+                val ago = formatRelativeTime(row.settledAt ?: row.lastActivityAt)
+                if (ago.isEmpty()) "Settled" else if (ago == "now") "Settled just now" else "Settled $ago ago"
+            }
+            Column(Modifier.fillMaxWidth().animateItem(placementSpec = tween(180))) {
+                HorizontalDivider(Modifier.padding(horizontal = 20.dp), ZloTheme.hairline, c.hairline)
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onOpenSearch)
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    horizontalArrangement = Arrangement.Center,
+                        .combinedClickable(
+                            onClick = { onOpen(row.threadId) },
+                            onLongClickLabel = "Thread actions",
+                            onLongClick = { onLongPress(row) },
+                        )
+                        .heightIn(min = 64.dp)
+                        .padding(start = 20.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "${sections.snoozedCount} snoozed · Search & archive →",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = c.textSecondary,
-                    )
+                    Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                        Text(row.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                        Text(listOfNotNull(names[row.profileId] ?: row.profileId, whenText, node.subagentSummary?.substringBefore(" · "))
+                            .joinToString(" · "), Modifier.padding(top = 2.dp), maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium,
+                            color = c.textSecondary)
+                    }
+                    TextButton(onClick = { onBringBack(row) }) {
+                        Text(if (snoozed) "Wake" else "Unsettle", color = c.textPrimary)
+                    }
                 }
             }
         }
@@ -352,7 +502,7 @@ internal fun LazyListScope.threadCards(
 ) {
     items(nodes, key = { "$keyPrefix:${it.threadId}" }, contentType = { keyPrefix }) { node ->
         SwipeToSettle(
-            enabled = swipeEnabled,
+            enabled = swipeEnabled && InboxOrganizer.canSettle(node.row),
             onSettle = { onSettle(node.row) },
             modifier = Modifier.animateItem(placementSpec = tween(180)),
         ) {

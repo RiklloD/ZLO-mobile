@@ -80,6 +80,7 @@ internal fun SearchArchive(
     val names = remember(profiles) { profiles.toMap() }
 
     InboxMessagesEffect(vm.actions.messages, snackbar, vm::undo)
+    LiveInboxSync(vm)
 
     Scaffold(
         containerColor = c.surfaceCanvas,

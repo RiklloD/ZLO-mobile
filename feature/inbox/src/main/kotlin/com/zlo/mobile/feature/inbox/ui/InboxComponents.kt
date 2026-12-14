@@ -33,6 +33,7 @@ import com.zlo.mobile.core.ui.components.*
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.inbox.domain.InboxThreadNode
 import com.zlo.mobile.feature.inbox.domain.NeedsYouItem
+import com.zlo.mobile.feature.inbox.state.InboxBaseViewModel
 import kotlinx.coroutines.delay
 
 private const val MAX_INLINE_CHILDREN = 24
@@ -53,6 +54,15 @@ internal fun rememberTicker(active: Boolean): () -> Long {
         }
     }
     return remember(now) { { now.longValue } }
+}
+
+/** Runs the screen's live sync while it is started, so changes made on the computer show up here. */
+@Composable
+internal fun LiveInboxSync(vm: InboxBaseViewModel) {
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(vm, owner) {
+        owner.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.runLiveSync() }
+    }
 }
 
 @Composable

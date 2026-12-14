@@ -9,8 +9,8 @@ import com.zlo.mobile.feature.inbox.ui.ProfilesDirectory
 import com.zlo.mobile.feature.inbox.ui.SearchArchive
 
 /**
- * Focus inbox: Needs you, Running (with subagent trees), Pinned and
- * Recent, kept live from `/inbox/events`.
+ * The desktop's shelves: Inbox (pinned and inbox threads, with what needs you first and
+ * a folded Working shelf), Working, Snoozed and Settled, kept live from `/inbox/events`.
  */
 @Composable
 fun InboxHomeScreen(
