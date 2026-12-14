@@ -20,7 +20,7 @@ object ReasonPreview {
      * preferred, since that's usually what the agent is waiting on; otherwise the
      * last line of prose. Code blocks are skipped.
      */
-    fun fromTimeline(messages: List<TimelineMessage>): String? {
+    fun fromTimeline(messages: List<TimelineMessage>, preferQuestion: Boolean = true): String? {
         val msg = messages
             .asReversed()
             .firstOrNull {
@@ -31,7 +31,7 @@ object ReasonPreview {
             } ?: return null
         val lines = proseLines(msg.content.orEmpty())
         if (lines.isEmpty()) return null
-        val pick = lines.lastOrNull { it.endsWith("?") } ?: lines.last()
+        val pick = if (preferQuestion) lines.lastOrNull { it.endsWith("?") } ?: lines.last() else lines.last()
         return truncate(pick)
     }
 

@@ -551,6 +551,7 @@ class InboxOrganizerTest {
             ),
         )
         assertEquals("Should I apply the migration to prod?", ReasonPreview.fromTimeline(msgs))
+        assertEquals("Thanks.", ReasonPreview.fromTimeline(msgs, preferQuestion = false))
         assertNull(ReasonPreview.fromTimeline(emptyList()))
     }
 

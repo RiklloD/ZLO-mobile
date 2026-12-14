@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -14,7 +15,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,26 +31,32 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -74,6 +80,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -111,7 +120,7 @@ internal fun NewThreadSheet(
     ModalBottomSheet(
         onDismissRequest = { controller.dismiss(onDismiss) },
         sheetState = sheetState,
-        containerColor = c.surfaceCard,
+        containerColor = c.surfaceCanvas,
         contentWindowInsets = { WindowInsets.statusBars },
     ) {
         Column(
@@ -122,7 +131,7 @@ internal fun NewThreadSheet(
         ) {
             AnimatedContent(
                 targetState = pickingProfile,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) },
                 label = "composerMode",
             ) { picking ->
                 if (picking) {
@@ -187,205 +196,182 @@ private fun Composer(
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
+    var options by remember { mutableStateOf(controller.goalEnabled || controller.useWorktree) }
+    var attach by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "New thread",
-                style = MaterialTheme.typography.titleLarge,
-                color = c.textPrimary,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = onClose, enabled = !controller.launching) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = c.textTertiary)
-            }
-        }
-
-        if (controller.restoredDraft && controller.failure == null) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(c.surfaceElevated)
-                    .padding(start = 12.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (controller.createdThreadId != null) "Resuming your draft — the thread already exists" else "Draft restored",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = c.textSecondary,
+                    "New thread",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = c.textPrimary,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = controller::discardDraft, enabled = !controller.launching) { Text("Discard") }
+                IconButton(onClick = onClose, enabled = !controller.launching) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = c.textSecondary)
+                }
             }
-        }
 
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ComposerChip(onClick = onPickProfile, enabled = !controller.profileLocked && !controller.launching) {
-                ProfileMonogram(controller.profileName(), size = 20.dp)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    controller.profileName(),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = c.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 150.dp),
-                )
-                Icon(
-                    if (controller.profileLocked) Icons.Rounded.Lock else Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = null,
-                    tint = c.textTertiary,
-                    modifier = Modifier.size(16.dp),
+            if (controller.restoredDraft && controller.failure == null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.surfaceElevated)
+                        .padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (controller.createdThreadId != null) "Resuming your draft — the thread already exists" else "Draft restored",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = c.textSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = controller::discardDraft, enabled = !controller.launching) { Text("Discard") }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    Row(Modifier.heightIn(min = 48.dp)
+                        .clickable(enabled = !controller.profileLocked && !controller.launching, onClick = onPickProfile)
+                        .semantics { contentDescription = "Choose profile" },
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ProfileMonogram(controller.profileName(), size = 28.dp)
+                        Text(controller.profileName(), Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.labelLarge, color = c.textPrimary, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                        Icon(if (controller.profileLocked) Icons.Rounded.Lock else Icons.Rounded.KeyboardArrowDown,
+                            null, Modifier.size(18.dp), tint = c.textSecondary)
+                    }
+                }
+                IconButton(onClick = { options = !options }, enabled = !controller.launching) {
+                    Icon(Icons.Rounded.Tune, "Thread options",
+                        tint = if (options || controller.useWorktree || controller.goalEnabled) c.textPrimary else c.textSecondary)
+                }
+            }
+            if (options || controller.useWorktree || controller.goalEnabled) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (controller.supportsWorktrees && (options || controller.useWorktree)) {
+                        DraftOption("Worktree", controller.useWorktree, !controller.launching) { controller.useWorktree = it }
+                    }
+                    if (options || controller.goalEnabled) {
+                        DraftOption("Goal", controller.goalEnabled, !controller.launching) { controller.goalEnabled = it }
+                    }
+                }
+            }
+
+            AnimatedVisibility(controller.goalEnabled) {
+                TextField(
+                    value = controller.goal,
+                    onValueChange = { controller.goal = it },
+                    placeholder = { Text("What does done look like?") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = quietFieldColors(),
                 )
             }
-            val current = controller.selection
-            ModelPill(current.provider, current.model, current.effort, onPickModel,
-                Modifier.widthIn(max = 260.dp), enabled = !controller.launching)
-        }
 
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (controller.supportsWorktrees) {
-                ToggleChip(
-                    label = "Worktree",
-                    icon = { Icon(Icons.AutoMirrored.Rounded.CallSplit, null, Modifier.size(14.dp)) },
-                    checked = controller.useWorktree,
-                    onToggle = { controller.useWorktree = !controller.useWorktree },
-                )
-            }
-            ToggleChip(
-                label = "Goal",
-                icon = { Icon(Icons.Rounded.Flag, null, Modifier.size(14.dp)) },
-                checked = controller.goalEnabled,
-                onToggle = { controller.goalEnabled = !controller.goalEnabled },
-            )
-        }
-
-        AnimatedVisibility(controller.goalEnabled) {
+            Spacer(Modifier.height(8.dp))
             TextField(
-                value = controller.goal,
-                onValueChange = { controller.goal = it },
-                placeholder = { Text("Objective — what does done look like?") },
-                singleLine = true,
+                value = controller.prompt,
+                onValueChange = { controller.prompt = it },
+                placeholder = { Text("What should we work on?") },
+                minLines = 4,
+                maxLines = 6,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp),
-                shape = RoundedCornerShape(12.dp),
+                    .focusRequester(focus),
+                shape = RoundedCornerShape(14.dp),
                 colors = quietFieldColors(),
             )
-        }
 
-        Spacer(Modifier.height(8.dp))
-        TextField(
-            value = controller.prompt,
-            onValueChange = { controller.prompt = it },
-            placeholder = { Text("What should the agent work on?") },
-            minLines = 4,
-            maxLines = 10,
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(focus),
-            shape = RoundedCornerShape(14.dp),
-            colors = quietFieldColors(),
-        )
-
-        if (controller.attachments.isNotEmpty()) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                controller.attachments.forEach { att ->
-                    AttachmentChip(att, onRemove = { controller.removeAttachment(att.id) })
+            if (controller.attachments.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    controller.attachments.forEach { att ->
+                        AttachmentChip(att, onRemove = { controller.removeAttachment(att.id) })
+                    }
                 }
             }
-        }
-        controller.attachmentError?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.labelMedium,
-                color = c.statusFailed,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
-
-        controller.failure?.let { failure ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = 10.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(c.statusFailedBg)
-                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = c.statusFailed, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "${failure.step.label} failed",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = c.statusFailed,
-                    )
-                    Text(
-                        failure.message + if (failure.draft.createdThreadId != null) " · Retry continues the same thread." else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.textSecondary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                TextButton(onClick = onLaunch, enabled = !controller.launching) { Text("Retry") }
-            }
-        }
-
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { pickImage.launch("image/*") }, enabled = !controller.launching) {
-                Icon(Icons.Rounded.Image, contentDescription = "Attach image", tint = c.textSecondary)
-            }
-            IconButton(onClick = { pickFile.launch("*/*") }, enabled = !controller.launching) {
-                Icon(Icons.Rounded.AttachFile, contentDescription = "Attach file", tint = c.textSecondary)
-            }
-            Spacer(Modifier.weight(1f))
-            controller.currentStep?.let {
+            controller.attachmentError?.let {
                 Text(
-                    it.label + "…",
+                    it,
                     style = MaterialTheme.typography.labelMedium,
-                    color = c.textTertiary,
-                    modifier = Modifier.padding(end = 10.dp),
+                    color = c.statusFailed,
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             }
-            Button(
-                onClick = onLaunch,
-                enabled = controller.canLaunch,
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                if (controller.launching) {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+
+            controller.failure?.let { failure ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(c.surfaceCard)
+                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = c.statusFailed, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${failure.step.label} failed",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = c.statusFailed,
+                        )
+                        Text(
+                            failure.message + if (failure.draft.createdThreadId != null) " · Retry continues the same thread." else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textSecondary,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(if (controller.failure != null) "Retry" else "Start")
+            }
+        }
+        controller.currentStep?.let {
+            Text(it.label + "…", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                IconButton(onClick = { attach = true }, enabled = !controller.launching) {
+                    Icon(Icons.Rounded.AttachFile, "Add attachment", tint = c.textSecondary)
+                }
+                DropdownMenu(expanded = attach, onDismissRequest = { attach = false }, containerColor = c.surfaceElevated) {
+                    DropdownMenuItem(text = { Text("Attach image") }, leadingIcon = { Icon(Icons.Rounded.Image, null) },
+                        onClick = { attach = false; pickImage.launch("image/*") })
+                    DropdownMenuItem(text = { Text("Attach file") }, leadingIcon = { Icon(Icons.Rounded.Description, null) },
+                        onClick = { attach = false; pickFile.launch("*/*") })
+                }
+            }
+            val current = controller.selection
+            Box(Modifier.weight(1f)) {
+                ModelPill(current.provider, current.model, current.effort, onPickModel,
+                    enabled = !controller.launching)
+            }
+            if (controller.failure != null) {
+                TextButton(onClick = onLaunch, enabled = controller.canLaunch) { Text("Retry") }
+            } else {
+                FilledIconButton(onClick = onLaunch, enabled = controller.canLaunch, modifier = Modifier.size(48.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.textPrimary,
+                        contentColor = c.surfaceCanvas)) {
+                    if (controller.launching) CircularProgressIndicator(Modifier.size(18.dp), color = c.textSecondary, strokeWidth = 2.dp)
+                    else Icon(Icons.Rounded.ArrowUpward, "Send")
+                }
             }
         }
     }
@@ -393,61 +379,20 @@ private fun Composer(
 
 @Composable
 private fun quietFieldColors() = TextFieldDefaults.colors(
-    focusedContainerColor = ZloTheme.colors.surfaceElevated,
-    unfocusedContainerColor = ZloTheme.colors.surfaceElevated,
+    focusedContainerColor = ZloTheme.colors.surfaceCard,
+    unfocusedContainerColor = ZloTheme.colors.surfaceCard,
     focusedIndicatorColor = Color.Transparent,
     unfocusedIndicatorColor = Color.Transparent,
     disabledIndicatorColor = Color.Transparent,
 )
 
 @Composable
-private fun ComposerChip(
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    content: @Composable () -> Unit,
-) {
-    val c = ZloTheme.colors
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(c.surfaceElevated)
-            .border(0.5.dp, c.hairline, RoundedCornerShape(999.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(start = 6.dp, end = 8.dp, top = 5.dp, bottom = 5.dp)
-            .heightIn(min = 22.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Spacer(Modifier.width(2.dp))
-        content()
-    }
-}
-
-@Composable
-private fun ToggleChip(
-    label: String,
-    icon: @Composable () -> Unit,
-    checked: Boolean,
-    onToggle: () -> Unit,
-) {
-    val c = ZloTheme.colors
-    val primary = MaterialTheme.colorScheme.primary
-    val fg = if (checked) primary else c.textSecondary
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (checked) primary.copy(alpha = 0.14f) else Color.Transparent)
-            .border(0.5.dp, if (checked) primary.copy(alpha = 0.6f) else c.hairline, RoundedCornerShape(999.dp))
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.material3.LocalContentColor provides fg,
-        ) {
-            if (checked) Icon(Icons.Rounded.Check, null, Modifier.size(14.dp)) else icon()
-        }
-        Spacer(Modifier.width(5.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, color = fg)
+private fun DraftOption(label: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.heightIn(min = 48.dp).toggleable(checked, enabled, Role.Checkbox, change),
+        verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, onCheckedChange = null, enabled = enabled)
+        Text(label, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.labelLarge,
+            color = ZloTheme.colors.textSecondary)
     }
 }
 
@@ -489,7 +434,7 @@ private fun AttachmentChip(att: PendingAttachment, onRemove: () -> Unit) {
                     Text(
                         NewThreadController.formatBytes(att.sizeBytes),
                         style = MaterialTheme.typography.labelSmall,
-                        color = c.textTertiary,
+                        color = c.textSecondary,
                     )
                 }
             }
@@ -497,11 +442,11 @@ private fun AttachmentChip(att: PendingAttachment, onRemove: () -> Unit) {
         Box(
             Modifier
                 .align(Alignment.TopEnd)
-                .padding(3.dp)
-                .size(20.dp)
+                .size(48.dp)
+                .clickable(onClick = onRemove)
+                .padding(start = 22.dp, top = 2.dp, bottom = 22.dp, end = 2.dp)
                 .clip(RoundedCornerShape(999.dp))
-                .background(Color.Black.copy(alpha = 0.55f))
-                .clickable(onClick = onRemove),
+                .background(Color.Black.copy(alpha = 0.7f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.Rounded.Close, contentDescription = "Remove ${att.name}", tint = Color.White, modifier = Modifier.size(13.dp))
@@ -547,7 +492,7 @@ private fun ProfilePicker(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = { Text("Search profiles") },
-                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = c.textTertiary) },
+                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = c.textSecondary) },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 colors = quietFieldColors(),
@@ -566,9 +511,9 @@ private fun ProfilePicker(
             filtered.forEach { section ->
                 item(key = "h:${section.title}") {
                     Text(
-                        section.title.uppercase(),
+                        section.title,
                         style = MaterialTheme.typography.labelMedium,
-                        color = c.textTertiary,
+                        color = c.textSecondary,
                         modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp),
                     )
                 }
@@ -586,9 +531,9 @@ private fun ProfilePicker(
                         ProfileMonogram(p.displayName, size = 30.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(p.displayName, style = MaterialTheme.typography.titleSmall, color = c.textPrimary, maxLines = 1)
+                            Text(p.displayName, style = MaterialTheme.typography.titleSmall, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             p.shortFolder?.let {
-                                Text(it, style = MaterialTheme.typography.labelSmall, color = c.textTertiary, maxLines = 1)
+                                Text(it, style = MaterialTheme.typography.labelSmall, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         if (selected) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary)
@@ -600,7 +545,7 @@ private fun ProfilePicker(
                     Text(
                         "No profiles match “$query”",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = c.textTertiary,
+                        color = c.textSecondary,
                         modifier = Modifier.padding(16.dp),
                     )
                 }

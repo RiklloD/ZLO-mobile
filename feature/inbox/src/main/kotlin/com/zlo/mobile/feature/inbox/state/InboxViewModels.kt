@@ -46,6 +46,9 @@ import kotlinx.coroutines.launch
 /** Shared by every inbox screen: optimistic actions + lookup of the latest row by id. */
 abstract class InboxBaseViewModel(protected val container: AppContainer) : ViewModel() {
     protected val repository = container.repository
+    val reasons = ReasonPreviewLoader(repository)
+    protected val refreshFailed = MutableStateFlow(false)
+    val refreshError = refreshFailed.asStateFlow()
     val actions = ThreadActionsController(viewModelScope, repository)
 
     private val _isRefreshing = MutableStateFlow(false)
@@ -83,8 +86,8 @@ abstract class InboxBaseViewModel(protected val container: AppContainer) : ViewM
         coroutineScope {
             val inbox = async { repository.refreshInbox() }
             val requests = async { repository.refreshAgentRequests() }
-            inbox.await()
-            requests.await()
+            val failed = inbox.await().isFailure
+            refreshFailed.value = requests.await().isFailure || failed
         }
     }
 }
@@ -97,8 +100,6 @@ class InboxHomeViewModel(container: AppContainer) : InboxBaseViewModel(container
 
     private val _expanded = MutableStateFlow<Set<String>>(emptySet())
     val expanded: StateFlow<Set<String>> = _expanded.asStateFlow()
-
-    val reasons = ReasonPreviewLoader(viewModelScope, repository)
 
     /** Organized off the main thread; recomputed only when an input actually changes. */
     val sections: StateFlow<InboxSections?> = combine(
@@ -113,14 +114,6 @@ class InboxHomeViewModel(container: AppContainer) : InboxBaseViewModel(container
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val cachedInboxLoaded: StateFlow<Boolean> = repository.cachedInboxLoaded
-
-    /** Called by the UI whenever sections change; fetches previews for unexplained Needs You rows. */
-    fun requestReasons(s: InboxSections) {
-        val missing = s.needsYou.mapNotNull { item ->
-            item.row?.takeIf { item.requests.isEmpty() && it.isNeedsInput }
-        }
-        if (missing.isNotEmpty()) reasons.request(missing)
-    }
 
     fun setProfileFilter(profileId: String?) {
         _profileFilter.value = profileId
@@ -190,8 +183,8 @@ class ProfilesViewModel(container: AppContainer) : InboxBaseViewModel(container)
         coroutineScope {
             val inbox = async { repository.refreshInbox() }
             val profiles = async { repository.listProfiles() }
-            inbox.await()
-            profiles.await().onSuccess { infos.value = it.profiles }
+            val failed = inbox.await().isFailure
+            refreshFailed.value = profiles.await().onSuccess { infos.value = it.profiles }.isFailure || failed
         }
     }
 }
@@ -211,8 +204,8 @@ class ProfileDetailViewModel(
     private val _segment = MutableStateFlow(ProfileSegment.ACTIVE)
     val segment: StateFlow<ProfileSegment> = _segment.asStateFlow()
 
-    private val _expanded = MutableStateFlow<Set<String>>(emptySet())
-    val expanded: StateFlow<Set<String>> = _expanded.asStateFlow()
+    private val expansionOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val expanded = expansionOverrides.asStateFlow()
 
     val state: StateFlow<ProfileDetailState?> = combine(
         repository.inboxState,
@@ -242,15 +235,16 @@ class ProfileDetailViewModel(
     }
 
     fun toggleExpanded(threadId: String) {
-        _expanded.update { if (threadId in it) it - threadId else it + threadId }
+        val waiting = state.value?.nodes?.firstOrNull { it.threadId == threadId }?.needsInputChildCount ?: 0
+        expansionOverrides.update { it + (threadId to !(it[threadId] ?: (waiting > 0))) }
     }
 
     override suspend fun refreshNow() {
         coroutineScope {
             val inbox = async { repository.refreshInbox() }
             val profiles = async { repository.listProfiles() }
-            inbox.await()
-            profiles.await().onSuccess { infos.value = it.profiles }
+            val failed = inbox.await().isFailure
+            refreshFailed.value = profiles.await().onSuccess { infos.value = it.profiles }.isFailure || failed
         }
     }
 }

@@ -1,7 +1,6 @@
 package com.zlo.mobile.feature.inbox.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,14 +9,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -26,7 +29,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -52,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,9 +69,9 @@ import com.zlo.mobile.feature.inbox.domain.SnoozeOption
 import com.zlo.mobile.feature.inbox.state.InboxMessage
 import com.zlo.mobile.feature.inbox.state.ThreadAction
 import com.zlo.mobile.feature.inbox.state.UndoSpec
-import kotlinx.coroutines.flow.Flow
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.flow.Flow
 
 /** Host label + live connection dot; opens the host switcher. */
 @Composable
@@ -88,27 +91,16 @@ internal fun HostPill(container: AppContainer, onClick: () -> Unit) {
     }
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(c.surfaceCard)
-            .border(0.5.dp, c.hairline, RoundedCornerShape(999.dp))
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
-            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (status is ConnectionStatus.Live) {
-            PulsingDot(dot, 7.dp)
-        } else {
-            Box(
-                Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(dot),
-            )
-        }
+        Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
         Spacer(Modifier.width(8.dp))
         Column {
             Text(
-                text = label ?: "No host",
+                text = label ?: "No computer",
                 style = MaterialTheme.typography.labelLarge,
                 color = c.textPrimary,
                 maxLines = 1,
@@ -121,7 +113,7 @@ internal fun HostPill(container: AppContainer, onClick: () -> Unit) {
         }
         Icon(
             Icons.Rounded.KeyboardArrowDown,
-            contentDescription = "Switch host",
+            contentDescription = "Switch computer",
             tint = c.textTertiary,
             modifier = Modifier.size(18.dp),
         )
@@ -179,7 +171,7 @@ internal fun ThreadActionsHost(
             onDismissRequest = { state.confirmDelete = null },
             title = { Text("Delete thread?") },
             text = {
-                Text("“${row.displayTitle}” and its history will be deleted on the host. This can't be undone.")
+                Text("“${row.displayTitle}” and its history will be deleted on the computer. This can't be undone.")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -214,6 +206,7 @@ private fun ThreadActionsSheet(
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(bottom = 12.dp),
         ) {
             Column(Modifier.padding(horizontal = 20.dp)) {
@@ -232,8 +225,13 @@ private fun ThreadActionsSheet(
                 Text(
                     text = sheetSubtitle(row),
                     style = MaterialTheme.typography.bodySmall,
-                    color = c.textTertiary,
+                    color = c.textSecondary,
                 )
+            }
+            if (row.state != InboxState.SETTLED) {
+                Text("Swipe left to settle. Press and hold for these actions.",
+                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
             }
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = c.hairline, thickness = 0.5.dp)
@@ -249,9 +247,9 @@ private fun ThreadActionsSheet(
             }
             if (row.state != InboxState.SETTLED) {
                 Text(
-                    text = "SNOOZE",
+                    text = "Snooze",
                     style = MaterialTheme.typography.labelMedium,
-                    color = c.textTertiary,
+                    color = c.textSecondary,
                     modifier = Modifier.padding(start = 20.dp, top = 10.dp, bottom = 2.dp),
                 )
                 Row(
@@ -296,7 +294,7 @@ private fun sheetSubtitle(row: InboxRow): String {
     }
     val rel = formatRelativeTime(row.lastActivityAt)
     if (rel.isNotEmpty()) parts += if (rel == "now") "Active now" else "Active $rel ago"
-    row.engines.firstOrNull()?.let { parts += it.displayLabel }
+    row.worktreeBranch?.takeIf { it.isNotBlank() }?.let { parts += it }
     return parts.joinToString(" · ")
 }
 
@@ -313,7 +311,7 @@ private fun SnoozeTile(option: SnoozeOption, modifier: Modifier, onClick: () -> 
     ) {
         Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
         Spacer(Modifier.height(4.dp))
-        Text(option.label, style = MaterialTheme.typography.labelLarge, color = c.textPrimary, maxLines = 1)
+        Text(option.label, style = MaterialTheme.typography.labelMedium, color = c.textPrimary, textAlign = TextAlign.Center)
     }
 }
 

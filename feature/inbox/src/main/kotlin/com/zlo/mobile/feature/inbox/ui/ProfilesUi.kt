@@ -1,8 +1,5 @@
 package com.zlo.mobile.feature.inbox.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,30 +10,24 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -49,8 +40,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,6 +71,7 @@ internal fun ProfilesDirectory(
     val vm: ProfilesViewModel = viewModel { ProfilesViewModel(container) }
     val sections by vm.sections.collectAsStateWithLifecycle()
     val icons by vm.icons.icons.collectAsStateWithLifecycle()
+    val failed by vm.refreshError.collectAsStateWithLifecycle()
     val refreshing by vm.isRefreshing.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val fabExpanded by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
@@ -89,14 +82,7 @@ internal fun ProfilesDirectory(
         containerColor = ZloTheme.colors.surfaceCanvas,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                text = { Text("New") },
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                expanded = fabExpanded,
-                onClick = { onNewThread(null) },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            )
+            DraftButton(fabExpanded) { onNewThread(null) }
         },
     ) { padding ->
         Column(
@@ -105,6 +91,7 @@ internal fun ProfilesDirectory(
                 .padding(padding),
         ) {
             InboxTopBar(container, onOpenHostSwitcher, onOpenSearch, onOpenMonitorSettings = null)
+            if (failed) RefreshError { vm.refresh() }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
                 val list = sections
                 if (list == null) {
@@ -117,16 +104,11 @@ internal fun ProfilesDirectory(
                     contentPadding = PaddingValues(bottom = 112.dp),
                 ) {
                     item(key = "title", contentType = "title") {
-                        Text(
-                            "Profiles",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = ZloTheme.colors.textPrimary,
-                            modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 2.dp),
-                        )
+                        ScreenHeading("Profiles")
                     }
                     if (list.isEmpty()) {
                         item(key = "empty") {
-                            Box(Modifier.fillParentMaxSize(0.8f)) {
+                            Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(.9f)) {
                                 ZloEmptyState(
                                     title = "No profiles yet",
                                     subtitle = "Profiles you create in ZLO show up here, grouped by section.",
@@ -136,7 +118,7 @@ internal fun ProfilesDirectory(
                     }
                     list.forEach { section ->
                         item(key = "h:${section.title}", contentType = "header") {
-                            SectionHeader(section.title, section.profiles.size)
+                            SectionHeader(section.title)
                         }
                         items(section.profiles, key = { "p:${it.profileId}" }, contentType = { "profile" }) { profile ->
                             ProfileCard(
@@ -144,9 +126,7 @@ internal fun ProfilesDirectory(
                                 icon = icons[profile.profileId],
                                 onClick = { onOpenProfile(profile.profileId) },
                                 onNewThread = { onNewThread(profile.profileId) },
-                                modifier = Modifier
-                                    .animateItem()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                modifier = Modifier.animateItem(),
                             )
                         }
                     }
@@ -165,91 +145,29 @@ private fun ProfileCard(
     modifier: Modifier = Modifier,
 ) {
     val c = ZloTheme.colors
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(CardShape)
-            .clickable(onClick = onClick),
-        shape = CardShape,
-        color = c.surfaceCard,
-        border = BorderStroke(0.5.dp, c.hairline),
-    ) {
-        Row(
-            Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box {
-                ProfileAvatar(profile.displayName, icon, 42.dp)
-                val activity = when {
-                    profile.needsInputCount > 0 -> c.statusNeedsInput
-                    profile.runningCount > 0 -> c.statusWorking
-                    else -> null
-                }
-                if (activity != null) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(0.dp)
-                            .size(11.dp)
-                            .clip(CircleShape)
-                            .background(c.surfaceCard)
-                            .padding(2.dp)
-                            .clip(CircleShape)
-                            .background(activity),
-                    )
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    profile.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = c.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    Column(modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        HorizontalDivider(Modifier.padding(horizontal = 20.dp), ZloTheme.hairline, c.hairline)
+        Row(Modifier.padding(start = 20.dp, end = 6.dp, top = 16.dp, bottom = 16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            ProfileAvatar(profile.displayName, icon, 42.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(profile.displayName, style = MaterialTheme.typography.titleMedium, color = c.textPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 profile.shortFolder?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.textTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = c.textSecondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    profile.gitBranch?.takeIf { it.isNotBlank() }?.let { BranchBadge(it) }
-                    if (profile.needsInputCount > 0) {
-                        SmallBadge("${profile.needsInputCount} needs you", c.statusNeedsInput, c.statusNeedsInputBg)
-                    }
-                    if (profile.runningCount > 0) {
-                        SmallBadge("${profile.runningCount} running", c.statusWorking, c.statusWorkingBg)
-                    }
-                    Text(
-                        "${profile.threadCount} thread${if (profile.threadCount == 1L) "" else "s"}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = c.textTertiary,
-                        maxLines = 1,
-                    )
+                val counts = buildList {
+                    if (profile.needsInputCount > 0) add("${profile.needsInputCount} waiting")
+                    if (profile.runningCount > 0) add("${profile.runningCount} running")
+                    if (isEmpty()) add(if (profile.threadCount == 1L) "1 thread" else "${profile.threadCount} threads")
                 }
+                Text(counts.joinToString(" · "), style = MaterialTheme.typography.labelMedium,
+                    color = if (profile.needsInputCount > 0) c.statusNeedsInput else c.textSecondary)
             }
             IconButton(onClick = onNewThread) {
-                Box(
-                    Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(c.surfaceElevated)
-                        .border(0.5.dp, c.hairline, RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.Add,
-                        contentDescription = "New thread in ${profile.displayName}",
-                        tint = c.textSecondary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                Icon(Icons.Rounded.Add, "New thread in ${profile.displayName}", tint = c.textSecondary)
             }
         }
     }
@@ -270,6 +188,7 @@ internal fun ProfileDetail(
     val state by vm.state.collectAsStateWithLifecycle()
     val segment by vm.segment.collectAsStateWithLifecycle()
     val expanded by vm.expanded.collectAsStateWithLifecycle()
+    val failed by vm.refreshError.collectAsStateWithLifecycle()
     val refreshing by vm.isRefreshing.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val actionsUi = rememberThreadActionsUiState()
@@ -288,14 +207,9 @@ internal fun ProfileDetail(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                text = { Text("New thread") },
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                expanded = fabExpanded,
-                onClick = { onNewThread(profileId) },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            )
+            if (state?.nodes?.isEmpty() != true || segment != ProfileSegment.ACTIVE) {
+                DraftButton(fabExpanded) { onNewThread(profileId) }
+            }
         },
     ) { padding ->
         Column(
@@ -323,13 +237,13 @@ internal fun ProfileDetail(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val subtitle = listOfNotNull(profile?.shortFolder, profile?.gitBranch?.let { "⎇ $it" })
+                    val subtitle = listOfNotNull(profile?.shortFolder, profile?.gitBranch)
                         .joinToString("  ·  ")
                     if (subtitle.isNotEmpty()) {
                         Text(
                             subtitle,
                             style = MaterialTheme.typography.labelSmall,
-                            color = c.textTertiary,
+                            color = c.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -338,24 +252,23 @@ internal fun ProfileDetail(
             }
 
             val counts = state?.counts.orEmpty()
-            SingleChoiceSegmentedButtonRow(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                ProfileSegment.entries.forEachIndexed { index, seg ->
-                    SegmentedButton(
-                        selected = seg == segment,
-                        onClick = { vm.setSegment(seg) },
-                        shape = SegmentedButtonDefaults.itemShape(index, ProfileSegment.entries.size),
-                        icon = {},
-                    ) {
-                        val n = counts[seg]
-                        Text(if (n != null && n > 0) "${seg.label} · $n" else seg.label, maxLines = 1)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                ProfileSegment.entries.forEach { seg ->
+                    val active = seg == segment
+                    Column(Modifier.weight(1f).clickable { vm.setSegment(seg) }
+                        .semantics { selected = active }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        val n = counts[seg] ?: 0
+                        Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                            Text(if (n > 0) "${seg.label}  $n" else seg.label, maxLines = 1,
+                                style = MaterialTheme.typography.labelLarge, overflow = TextOverflow.Ellipsis,
+                                color = if (active) c.textPrimary else c.textSecondary)
+                        }
+                        HorizontalDivider(thickness = 1.dp, color = if (active) c.textPrimary else c.hairline)
                     }
                 }
             }
 
+            if (failed) RefreshError { vm.refresh() }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
                 val s = state
                 if (s == null) {
@@ -377,7 +290,7 @@ internal fun ProfileDetail(
                 ) {
                     if (s.nodes.isEmpty()) {
                         item(key = "empty") {
-                            Box(Modifier.fillParentMaxSize(0.8f)) {
+                            Box(Modifier.fillParentMaxWidth().fillParentMaxHeight(.9f)) {
                                 ZloEmptyState(
                                     title = when (segment) {
                                         ProfileSegment.ACTIVE -> "No active threads"
@@ -399,13 +312,15 @@ internal fun ProfileDetail(
                         keyPrefix = segment.name,
                         nodes = nodes,
                         names = emptyMap(),
-                        expanded = expanded,
+                        expanded = nodes.filter { expanded[it.threadId] ?: (it.needsInputChildCount > 0) }
+                            .mapTo(mutableSetOf()) { it.threadId },
                         now = now,
                         onToggleExpanded = vm::toggleExpanded,
                         onOpen = openThread,
                         onLongPress = longPress,
                         onSettle = { vm.perform(it, ThreadAction.Settle) },
                         showProfile = false,
+                        reasons = vm.reasons,
                         swipeEnabled = segment != ProfileSegment.SETTLED,
                     )
                     val remaining = s.nodes.size - nodes.size

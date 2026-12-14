@@ -125,7 +125,10 @@ class ThreadActionsController(
     private fun successMessage(row: InboxRow, action: ThreadAction): InboxMessage? {
         val title = row.displayTitle.take(40)
         return when (action) {
-            ThreadAction.Settle -> InboxMessage("Settled “$title”", UndoSpec(row.threadId, ThreadAction.Unsettle))
+            ThreadAction.Settle -> InboxMessage(
+                "Settled “$title”",
+                UndoSpec(row.threadId, if (row.state == InboxState.PINNED) ThreadAction.Pin else ThreadAction.Unsettle),
+            )
             is ThreadAction.Snooze -> InboxMessage(
                 "Snoozed · ${action.option.label.lowercase()}",
                 UndoSpec(row.threadId, ThreadAction.Wake),

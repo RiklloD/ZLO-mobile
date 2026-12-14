@@ -18,42 +18,22 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-/**
- * Lazily fetches a one-line "why it needs you" preview for NEEDS_INPUT threads that
- * have no agent request. At most [maxConcurrent] fetches run at once, and each
- * thread is fetched once per `lastActivityAt` (so a new question refreshes it).
- */
-class ReasonPreviewLoader(
-    private val scope: CoroutineScope,
-    private val repository: ZloRepository,
-    maxConcurrent: Int = 3,
-) {
-    private val semaphore = Semaphore(maxConcurrent)
-    private val attempted = HashMap<String, Long>()
-    private val _previews = MutableStateFlow<Map<String, String>>(emptyMap())
-    val previews: StateFlow<Map<String, String>> = _previews.asStateFlow()
+/** Only composed rows load previews. Leaving the viewport cancels queued work. */
+class ReasonPreviewLoader(private val repository: ZloRepository) {
+    private val semaphore = Semaphore(3)
 
-    fun request(rows: List<InboxRow>) {
-        for (row in rows) {
-            val id = row.threadId
-            val isNew = synchronized(attempted) {
-                attempted.put(id, row.lastActivityAt) != row.lastActivityAt
-            }
-            if (!isNew) continue
-            scope.launch {
-                semaphore.withPermit {
-                    val text = withContext(Dispatchers.IO) { load(id) }
-                    if (text != null) _previews.update { it + (id to text) }
+    suspend fun load(row: InboxRow): String? = semaphore.withPermit {
+        withContext(Dispatchers.IO) {
+            if (row.isLiveWorking) {
+                repository.getThreadTasks(row.threadId).getOrNull()?.let { tasks ->
+                    ReasonPreview.fromTasks(tasks.tasks)?.let { return@withContext it }
                 }
             }
+            val page = repository.fetchTimeline(row.threadId, limit = 12).getOrNull()
+            val text = page?.let { ReasonPreview.fromTimeline(it.messages, preferQuestion = row.isNeedsInput) }
+            if (text != null || !row.isNeedsInput) text
+            else repository.getThreadTasks(row.threadId).getOrNull()?.let { ReasonPreview.fromTasks(it.tasks) }
         }
-    }
-
-    private suspend fun load(threadId: String): String? {
-        repository.fetchTimeline(threadId, limit = 12).getOrNull()?.let { page ->
-            ReasonPreview.fromTimeline(page.messages)?.let { return it }
-        }
-        return repository.getThreadTasks(threadId).getOrNull()?.let { ReasonPreview.fromTasks(it.tasks) }
     }
 }
 
