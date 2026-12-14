@@ -1,8 +1,6 @@
 package com.zlo.mobile.feature.inspector
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,27 +9,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,10 +35,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zlo.mobile.core.model.GitChange
@@ -54,13 +45,16 @@ import com.zlo.mobile.core.model.ThreadGitAction
 import com.zlo.mobile.core.model.ZloError
 import com.zlo.mobile.core.model.ZloRepository
 import com.zlo.mobile.core.ui.components.ZloEmptyState
+import com.zlo.mobile.core.ui.components.ZloTextButton
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.inspector.diff.DiffFile
 import com.zlo.mobile.feature.inspector.diff.UnifiedDiffParser
 import com.zlo.mobile.feature.inspector.diff.unifiedDiffItems
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Path sentinel meaning "the whole scope", used when the diff pane is open without a file. */
 private const val ALL_FILES = "\u0000all"
@@ -97,13 +91,32 @@ internal class GitState(
         private set
 
     private var diffJob: Job? = null
+    private var countsJob: Job? = null
+    var counts by mutableStateOf<Map<String, Pair<Int, Int>>>(emptyMap())
+        private set
+
+    // Status has no line statistics. One patch for the scope avoids a request per file.
+    private fun loadCounts() {
+        countsJob?.cancel()
+        counts = emptyMap()
+        if (status?.changes.isNullOrEmpty()) return
+        val selected = diffScope
+        countsJob = scope.launch {
+            val view = repository.getGitDiff(threadId, selected, null).getOrNull() ?: return@launch
+            if (!view.truncated) counts = withContext(Dispatchers.Default) {
+                UnifiedDiffParser.parse(view.patch).filter { file ->
+                    !file.isBinary && file.hunks.isNotEmpty() && file.hunks.none { it.incomplete }
+                }.associate { (it.newPath ?: it.oldPath).orEmpty() to (it.additions to it.deletions) }
+            }
+        }
+    }
 
     fun load() {
         if (loading) return
         loading = true
         scope.launch {
             repository.getGitStatus(threadId)
-                .onSuccess { applyStatus(it); error = null; unavailable = null }
+                .onSuccess { error = null; unavailable = null; applyStatus(it) }
                 .onFailure { e ->
                     when (e) {
                         is ZloError.UnsupportedFeature -> unavailable = e.message
@@ -122,11 +135,13 @@ internal class GitState(
             unavailable = "This thread's folder is not a git repository."
         }
         if (!view.checkpoint && diffScope == GitDiffScope.TURN) diffScope = GitDiffScope.WORKING
+        loadCounts()
     }
 
     fun selectScope(scope: GitDiffScope) {
         if (diffScope == scope) return
         diffScope = scope
+        loadCounts()
         if (openPath != null) loadDiff()
     }
 
@@ -143,19 +158,18 @@ internal class GitState(
         diffError = null
     }
 
-    val openPathLabel: String?
-        get() = openPath?.let { if (it == ALL_FILES) "All changes · ${diffScope.label}" else it }
-
     private fun loadDiff() {
         val path = openPath ?: return
         diffJob?.cancel()
+        patch = null
+        parsedDiff = emptyList()
         diffLoading = true
         diffError = null
         diffJob = scope.launch {
             repository.getGitDiff(threadId, diffScope, path.takeUnless { it == ALL_FILES })
                 .onSuccess {
+                    parsedDiff = withContext(Dispatchers.Default) { UnifiedDiffParser.parse(it.patch) }
                     patch = it
-                    parsedDiff = UnifiedDiffParser.parse(it.patch)
                 }
                 .onFailure { diffError = it.userMessage() }
             diffLoading = false
@@ -182,10 +196,10 @@ internal class GitState(
 
 internal val GitDiffScope.label: String
     get() = when (this) {
-        GitDiffScope.WORKING -> "Working"
+        GitDiffScope.WORKING -> "All changes"
         GitDiffScope.STAGED -> "Staged"
         GitDiffScope.UNSTAGED -> "Unstaged"
-        GitDiffScope.TURN -> "Turn"
+        GitDiffScope.TURN -> "Last turn"
     }
 
 private fun GitChange.visibleIn(scope: GitDiffScope): Boolean = when (scope) {
@@ -219,24 +233,13 @@ internal fun GitTab(state: GitState, modifier: Modifier = Modifier) {
             if (err != null) {
                 InlineError(err, onRetry = state::load)
             } else {
-                CircularProgressIndicator(
-                    Modifier.align(Alignment.TopCenter).padding(top = 24.dp).size(22.dp),
-                    strokeWidth = 2.dp,
-                )
+                LoadingRows()
             }
         }
         return
     }
 
     Column(modifier.fillMaxSize()) {
-        GitHeader(
-            status = status,
-            scope = state.diffScope,
-            busy = state.acting || state.loading,
-            onScope = state::selectScope,
-            onRefresh = state::load,
-            onUndoTurn = { confirmUndo = true },
-        )
         if (state.acting || state.loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
@@ -250,17 +253,9 @@ internal fun GitTab(state: GitState, modifier: Modifier = Modifier) {
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             ) {
                 state.error?.let { item(key = "error") { InlineError(it, onRetry = state::load) } }
-                item(key = "label") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SectionLabel(
-                            if (visible.isEmpty()) "Changes" else "Changes · ${visible.size}" +
-                                if (status.truncated) "+" else "",
-                            Modifier.weight(1f),
-                        )
-                        if (visible.isNotEmpty()) {
-                            TextButton(onClick = { state.openDiff(null) }) { Text("View full diff") }
-                        }
-                    }
+                item(key = "header") {
+                    GitHeader(status, state.diffScope, state.acting || state.loading, state::selectScope,
+                        state::load, { confirmUndo = true }, { state.openDiff(null) }, visible.isNotEmpty())
                 }
                 if (visible.isEmpty()) {
                     item(key = "clean") {
@@ -275,6 +270,7 @@ internal fun GitTab(state: GitState, modifier: Modifier = Modifier) {
                 items(visible, key = { it.path }) { change ->
                     GitChangeRow(
                         change = change,
+                        counts = state.counts[change.path],
                         enabled = !state.acting,
                         onOpen = { state.openDiff(change.path) },
                         onToggleStage = {
@@ -321,144 +317,95 @@ private fun GitHeader(
     onScope: (GitDiffScope) -> Unit,
     onRefresh: () -> Unit,
     onUndoTurn: () -> Unit,
+    onFullDiff: () -> Unit,
+    hasChanges: Boolean,
 ) {
     val colors = ZloTheme.colors
-    Column(Modifier.padding(horizontal = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val branch = status.branch
-            val branchLabel = buildString {
-                append(branch.name.ifBlank { "HEAD" })
-                if (branch.upstream != null || branch.ahead > 0 || branch.behind > 0) {
-                    append(" ↑").append(branch.ahead).append(" ↓").append(branch.behind)
-                }
-            }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = colors.codeBg,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .border(0.5.dp, colors.hairline, RoundedCornerShape(8.dp)),
-            ) {
-                Text(
-                    text = branchLabel,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            branch.upstream?.let {
-                Text(
-                    it,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            } ?: Spacer(Modifier.weight(1f))
-            IconButton(onClick = onRefresh, enabled = !busy) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Refresh git status")
-            }
+    val branch = status.branch
+    var scopes by remember { mutableStateOf(false) }
+    var options by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(branch.name.ifBlank { "HEAD" }, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+            val tracking = listOfNotNull(branch.upstream, if (branch.ahead > 0) "↑${branch.ahead}" else null,
+                if (branch.behind > 0) "↓${branch.behind}" else null).joinToString("  ")
+            if (tracking.isNotEmpty()) Text(tracking, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val scopes = buildList {
-                add(GitDiffScope.WORKING)
-                add(GitDiffScope.STAGED)
-                add(GitDiffScope.UNSTAGED)
-                if (status.checkpoint) add(GitDiffScope.TURN)
-            }
-            scopes.forEach { s ->
-                FilterChip(selected = scope == s, onClick = { onScope(s) }, label = { Text(s.label) })
-            }
-            if (status.checkpoint) {
-                OutlinedButton(onClick = onUndoTurn, enabled = !busy) {
-                    Icon(Icons.AutoMirrored.Filled.Undo, null, Modifier.size(16.dp), tint = colors.statusFailed)
-                    Spacer(Modifier.size(4.dp))
-                    Text("Undo turn", color = colors.statusFailed)
-                }
+        IconButton(onClick = onRefresh, enabled = !busy) { Icon(Icons.Filled.Refresh, "Refresh Git status") }
+        if (status.checkpoint) Box {
+            IconButton(onClick = { options = true }) { Icon(Icons.Filled.MoreHoriz, "Git actions") }
+            DropdownMenu(options, { options = false }, containerColor = colors.surfaceElevated) {
+                DropdownMenuItem(text = { Text("Undo last turn", color = colors.danger) }, enabled = !busy,
+                    onClick = { options = false; onUndoTurn() })
             }
         }
     }
-}
-
-@Composable
-private fun statusBadgeColors(code: String): Pair<Color, Color> {
-    val c = ZloTheme.colors
-    return when (code.trim().firstOrNull()) {
-        'A' -> c.diffAdded to c.diffAddedBg
-        'D' -> c.diffRemoved to c.diffRemovedBg
-        'U', '?' -> c.statusDone to c.statusDoneBg
-        'R', 'C' -> c.statusLimited to c.statusLimitedBg
-        else -> c.statusNeedsInput to c.statusNeedsInputBg
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            Row(Modifier.clickable { scopes = true }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(scope.label, style = MaterialTheme.typography.titleSmall)
+                Icon(Icons.Filled.ExpandMore, "Filter changes", Modifier.size(18.dp))
+            }
+            DropdownMenu(scopes, { scopes = false }, containerColor = colors.surfaceElevated) {
+                GitDiffScope.entries.filter { status.checkpoint || it != GitDiffScope.TURN }.forEach { choice ->
+                    DropdownMenuItem(text = { Text(choice.label) }, onClick = { scopes = false; onScope(choice) })
+                }
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        if (hasChanges) ZloTextButton("View full diff", onFullDiff)
     }
+    if (status.truncated) Text("Only some files are shown.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
 }
 
 @Composable
 private fun GitChangeRow(
     change: GitChange,
+    counts: Pair<Int, Int>?,
     enabled: Boolean,
     onOpen: () -> Unit,
     onToggleStage: () -> Unit,
     onDiscard: () -> Unit,
 ) {
     val colors = ZloTheme.colors
-    val code = change.displayStatus
-    val (fg, bg) = statusBadgeColors(code)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Surface(shape = RoundedCornerShape(6.dp), color = bg, modifier = Modifier.widthIn(min = 26.dp)) {
-            Text(
-                text = code,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = fg,
-                textAlign = TextAlign.Center,
-            )
-        }
-        Spacer(Modifier.size(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = change.path.fileName(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val dir = change.path.substringBeforeLast('/', "")
-            val subtitle = listOfNotNull(
-                change.from?.let { "from $it" },
-                dir.ifBlank { null },
-                if (change.isStaged) "staged" else null,
-            ).joinToString(" · ")
-            if (subtitle.isNotEmpty()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = colors.textTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    var expanded by remember { mutableStateOf(false) }
+    HorizontalDivider(color = colors.hairline)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clickable(onClick = onOpen).heightIn(min = 64.dp).padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(change.path.fileName(), style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val kind = when {
+                    change.isUntracked -> "New"
+                    change.from != null -> "From ${change.from}"
+                    change.displayStatus == "M" -> "Modified"
+                    change.displayStatus == "A" -> "Added"
+                    change.displayStatus == "D" -> "Deleted"
+                    else -> change.displayStatus
+                }
+                val detail = listOfNotNull(if (change.isStaged) "Staged" else null, kind,
+                    change.path.substringBeforeLast('/', "").ifBlank { null }).joinToString(" · ")
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            counts?.let { (added, removed) ->
+                Text("+$added", style = MaterialTheme.typography.labelSmall, color = colors.diffAdded)
+                Text("−$removed", style = MaterialTheme.typography.labelSmall, color = colors.diffRemoved)
             }
         }
-        TextButton(onClick = onToggleStage, enabled = enabled) {
-            Text(if (change.isStaged) "Unstage" else "Stage")
-        }
-        TextButton(onClick = onDiscard, enabled = enabled) {
-            Text("Discard", color = colors.statusFailed)
+        Box {
+            IconButton(onClick = { expanded = true }, enabled = enabled) {
+                Icon(Icons.Filled.MoreHoriz, "Actions for ${change.path}", tint = colors.textSecondary)
+            }
+            DropdownMenu(expanded, { expanded = false }, containerColor = colors.surfaceElevated) {
+                DropdownMenuItem(text = { Text(if (change.isStaged) "Unstage" else "Stage") },
+                    onClick = { expanded = false; onToggleStage() })
+                DropdownMenuItem(text = { Text(if (change.isUntracked) "Delete file" else "Discard changes", color = colors.danger) },
+                    onClick = { expanded = false; onDiscard() })
+            }
         }
     }
 }
@@ -476,7 +423,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.DiffPane(state: GitSt
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to changes")
         }
         Text(
-            text = state.openPathLabel.orEmpty(),
+            text = if (state.openPath == ALL_FILES) state.diffScope.label else "Changes",
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.labelSmall,
             color = colors.textPrimary,
@@ -488,9 +435,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.DiffPane(state: GitSt
     val diffError = state.diffError
     when {
         state.diffLoading && patch == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            LoadingRows()
         }
-        diffError != null -> InlineError(diffError, Modifier.padding(16.dp))
+        diffError != null -> InlineError(diffError, Modifier.padding(16.dp)) { state.openDiff(state.openPath) }
         patch != null -> LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),

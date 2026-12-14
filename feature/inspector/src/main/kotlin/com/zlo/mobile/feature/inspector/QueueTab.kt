@@ -1,6 +1,5 @@
 package com.zlo.mobile.feature.inspector
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,22 +14,17 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.VerticalAlignTop
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,6 +42,8 @@ import com.zlo.mobile.core.model.QueueDoc
 import com.zlo.mobile.core.model.QueueItem
 import com.zlo.mobile.core.model.QueueItemKind
 import com.zlo.mobile.core.model.ZloRepository
+import com.zlo.mobile.core.ui.components.ZloPrimaryButton
+import com.zlo.mobile.core.ui.components.ZloTextButton
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -82,15 +77,31 @@ internal class QueueState(
         }
     }
 
+    private var revision = 0L
+
     suspend fun poll() {
         if (mutating) return
-        repository.getThreadQueue(threadId).onSuccess { queue = it }
+        val before = revision
+        repository.getThreadQueue(threadId).onSuccess { if (before == revision) queue = it }
     }
 
-    fun mutate(action: String, itemId: String? = null, text: String? = null, success: String? = null) {
+    fun move(itemId: String, up: Boolean) {
+        val ordered = queue?.items?.sortedBy { it.position } ?: return
+        val index = ordered.indexOfFirst { it.id == itemId }
+        if (index < 0 || ordered[index].isSending) return
+        val neighbor = if (up) index - 1 else index + 1
+        if (ordered.getOrNull(neighbor)?.isSending != false) return
+        // To move down one place, insert before the item after the neighbor (null means end).
+        val before = ordered.getOrNull(if (up) neighbor else neighbor + 1)
+        mutate("reorder", itemId, beforeId = before?.id)
+    }
+
+    fun mutate(action: String, itemId: String? = null, text: String? = null, beforeId: String? = null, success: String? = null) {
+        if (mutating) return
+        revision++
         mutating = true
         scope.launch {
-            repository.mutateQueue(threadId, action, itemId = itemId, text = text)
+            repository.mutateQueue(threadId, action, itemId = itemId, text = text, beforeId = beforeId)
                 .onSuccess {
                     queue = it
                     success?.let(notify)
@@ -125,11 +136,7 @@ internal fun QueueTab(state: QueueState, modifier: Modifier = Modifier) {
 
             if (queue == null) {
                 if (state.loading) {
-                    item(key = "loading") {
-                        Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center) {
-                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                        }
-                    }
+                    item(key = "loading") { LoadingRows() }
                 }
                 return@LazyColumn
             }
@@ -143,24 +150,10 @@ internal fun QueueTab(state: QueueState, modifier: Modifier = Modifier) {
                 )
             }
 
-            item(key = "items-label") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SectionLabel(
-                        if (queue.items.isEmpty()) "Queued messages" else "Queued messages · ${queue.items.size}",
-                        Modifier.weight(1f),
-                    )
-                    if (queue.items.isNotEmpty()) {
-                        TextButton(onClick = { confirmClear = true }, enabled = !state.mutating) {
-                            Text("Clear all", color = ZloTheme.colors.statusFailed)
-                        }
-                    }
-                }
-            }
-
             if (queue.items.isEmpty()) {
                 item(key = "empty") {
                     Text(
-                        text = "Nothing queued. Messages you queue while a run is active appear here.",
+                        text = "No messages waiting. Add a follow-up below.",
                         modifier = Modifier.padding(vertical = 8.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         color = ZloTheme.colors.textSecondary,
@@ -170,14 +163,23 @@ internal fun QueueTab(state: QueueState, modifier: Modifier = Modifier) {
 
             val ordered = queue.items.sortedBy { it.position }
             itemsIndexed(ordered, key = { _, it -> it.id }) { index, item ->
-                QueueItemCard(
+                QueueItemRow(
                     item = item,
-                    isNext = index == 0,
+                    index = index,
+                    onUp = if (ordered.getOrNull(index - 1)?.isSending == false) {
+                        { state.move(item.id, up = true) }
+                    } else null,
+                    onDown = if (ordered.getOrNull(index + 1)?.isSending == false) {
+                        { state.move(item.id, up = false) }
+                    } else null,
                     enabled = !state.mutating && !item.isSending,
                     onSendNow = { state.mutate("send_now", itemId = item.id, success = "Sending now") },
                     onEdit = { editing = item },
                     onRemove = { state.mutate("remove", itemId = item.id, success = "Removed from queue") },
                 )
+            }
+            if (ordered.isNotEmpty()) item(key = "clear") {
+                ZloTextButton("Clear queue", { confirmClear = true }, enabled = !state.mutating)
             }
         }
 
@@ -227,120 +229,60 @@ private fun QueueHeader(
     onRelease: () -> Unit,
 ) {
     val colors = ZloTheme.colors
-    Column(Modifier.padding(top = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            when {
-                queue.compacting -> InspectorPill("Compacting", colors.statusLimited, colors.statusLimitedBg)
-                queue.running -> InspectorPill("Running", colors.statusWorking, colors.statusWorkingBg)
-                else -> InspectorPill("Idle", colors.textSecondary, colors.surfaceElevated)
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            val label = when {
+                queue.held -> "Queue paused"
+                queue.compacting -> "Summarizing thread…"
+                queue.running -> "After this run"
+                else -> "Ready to send"
             }
-            val meta = listOfNotNull(queue.runtime, queue.delivery?.let { "delivery: $it" }).joinToString(" · ")
-            Text(
-                meta,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!queue.held) {
-                OutlinedButton(onClick = onHold, enabled = enabled) {
-                    Icon(Icons.Filled.Pause, null, Modifier.size(16.dp))
-                    Spacer(Modifier.size(4.dp))
-                    Text("Hold queue")
-                }
-            }
+            Text(label, style = MaterialTheme.typography.titleMedium,
+                color = if (queue.held) colors.statusNeedsInput else colors.textPrimary)
+            if (queue.held) Text(queue.holdReason.describe(), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
         }
-        if (queue.held) {
-            Spacer(Modifier.height(10.dp))
-            val shape = RoundedCornerShape(14.dp)
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, colors.statusNeedsInput.copy(alpha = 0.45f), shape),
-                shape = shape,
-                color = colors.statusNeedsInputBg,
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    Text("Queue held", style = MaterialTheme.typography.titleMedium, color = colors.statusNeedsInput)
-                    Spacer(Modifier.height(2.dp))
-                    Text(queue.holdReason.describe(), style = MaterialTheme.typography.bodySmall, color = colors.textPrimary)
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = onRelease,
-                        enabled = enabled,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.statusNeedsInput),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Resume queue")
-                    }
-                }
-            }
-        }
+        if (queue.held) ZloPrimaryButton("Resume", onRelease, enabled = enabled)
+        else ZloTextButton("Pause queue", onHold, enabled = enabled)
     }
 }
 
 @Composable
-private fun QueueItemCard(
+private fun QueueItemRow(
     item: QueueItem,
-    isNext: Boolean,
+    index: Int,
+    onUp: (() -> Unit)?,
+    onDown: (() -> Unit)?,
     enabled: Boolean,
     onSendNow: () -> Unit,
     onEdit: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val colors = ZloTheme.colors
-    val shape = RoundedCornerShape(14.dp)
-    val (kindLabel, fg, bg) = when (item.kind) {
-        QueueItemKind.MESSAGE -> Triple("Message", colors.statusWorking, colors.statusWorkingBg)
-        QueueItemKind.DEFERRED_STEER -> Triple("Steer", colors.statusLimited, colors.statusLimitedBg)
-        QueueItemKind.RECOVERED_STEER -> Triple("Recovered steer", colors.statusNeedsInput, colors.statusNeedsInputBg)
-        QueueItemKind.OTHER -> Triple("Queued", colors.textSecondary, colors.surfaceElevated)
-    }
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(0.5.dp, colors.hairline, shape),
-        shape = shape,
-        color = colors.surfaceCard,
-    ) {
-        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                InspectorPill(kindLabel, fg, bg, dot = false)
-                if (item.isSending) {
-                    InspectorPill("Sending…", colors.statusWorking, colors.statusWorkingBg)
-                } else if (isNext) {
-                    Text("Next up", style = MaterialTheme.typography.labelMedium, color = colors.textTertiary)
+    HorizontalDivider(color = colors.hairline)
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        val label = when {
+            item.isSending -> "Sending…"
+            item.kind == QueueItemKind.RECOVERED_STEER -> "Recovered message"
+            item.kind == QueueItemKind.DEFERRED_STEER -> "Deferred message"
+            index == 0 -> "Next"
+            else -> "Message ${index + 1}"
+        }
+        Text(label, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+        Text(item.text.ifBlank { "(empty message)" }, Modifier.padding(vertical = 6.dp),
+            style = MaterialTheme.typography.bodyLarge, maxLines = 5, overflow = TextOverflow.Ellipsis)
+        if (!item.isSending) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (onUp != null || onDown != null) {
+                IconButton(onClick = { onUp?.invoke() }, enabled = enabled && onUp != null) {
+                    Icon(Icons.Filled.KeyboardArrowUp, "Move message ${index + 1} up")
+                }
+                IconButton(onClick = { onDown?.invoke() }, enabled = enabled && onDown != null) {
+                    Icon(Icons.Filled.KeyboardArrowDown, "Move message ${index + 1} down")
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = item.text.ifBlank { "(empty message)" },
-                modifier = Modifier.padding(end = 8.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textPrimary,
-                maxLines = 5,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                TextButton(onClick = onSendNow, enabled = enabled) {
-                    Icon(Icons.Filled.VerticalAlignTop, null, Modifier.size(16.dp))
-                    Spacer(Modifier.size(4.dp))
-                    Text("Send now")
-                }
-                TextButton(onClick = onEdit, enabled = enabled) {
-                    Icon(Icons.Filled.Edit, null, Modifier.size(16.dp))
-                    Spacer(Modifier.size(4.dp))
-                    Text("Edit")
-                }
-                TextButton(onClick = onRemove, enabled = enabled) {
-                    Icon(Icons.Filled.Delete, null, Modifier.size(16.dp), tint = colors.statusFailed)
-                    Spacer(Modifier.size(4.dp))
-                    Text("Remove", color = colors.statusFailed)
-                }
-            }
+            Spacer(Modifier.weight(1f))
+            ZloTextButton("Send now", onSendNow, enabled = enabled)
+            IconButton(onClick = onEdit, enabled = enabled) { Icon(Icons.Filled.Edit, "Edit message ${index + 1}", Modifier.size(18.dp)) }
+            IconButton(onClick = onRemove, enabled = enabled) { Icon(Icons.Filled.DeleteOutline, "Remove message ${index + 1}", Modifier.size(20.dp)) }
         }
     }
 }

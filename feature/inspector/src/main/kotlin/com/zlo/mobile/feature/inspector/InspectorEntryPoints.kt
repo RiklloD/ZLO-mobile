@@ -5,22 +5,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,9 +30,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zlo.mobile.core.model.AppContainer
+import com.zlo.mobile.core.ui.components.ZloSheet
+import com.zlo.mobile.core.ui.components.ZloTopBar
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import kotlinx.coroutines.launch
 
@@ -47,7 +49,6 @@ fun ThreadInspectorSheet(
     onDismiss: () -> Unit,
     onOpenThread: (String) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val notify: (String) -> Unit = remember(snackbar, scope) {
@@ -64,58 +65,33 @@ fun ThreadInspectorSheet(
         queue.load()
     }
 
-    val close: () -> Unit = {
-        scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = ZloTheme.colors.surfaceCanvas,
-    ) {
+    ZloSheet(onDismiss) {
         Box(
             Modifier
                 .fillMaxSize()
                 .imePadding(),
         ) {
             Column(Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Inspector", style = MaterialTheme.typography.titleLarge, color = ZloTheme.colors.textPrimary)
-                        Text(
-                            text = threadId,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ZloTheme.colors.textTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    IconButton(onClick = close) { Icon(Icons.Filled.Close, contentDescription = "Close inspector") }
+                ZloTopBar("Inspector") {
+                    IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "Close inspector") }
                 }
-
                 val tabs = InspectorTab.entries
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                ) {
+                val colors = ZloTheme.colors
+                Row(Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 12.dp)) {
                     tabs.forEachIndexed { index, tab ->
-                        SegmentedButton(
-                            selected = tabIndex == index,
-                            onClick = { tabIndex = index },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
-                            icon = {},
-                        ) {
-                            Text(tabLabel(tab, subagents, queue, git), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val selected = tabIndex == index
+                        Column(Modifier.weight(if (index == 0) 1.4f else 1f)
+                            .selectable(selected, role = Role.Tab) { tabIndex = index },
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                                Text(tabLabel(tab, subagents, queue, git), maxLines = 1,
+                                    style = MaterialTheme.typography.titleSmall, overflow = TextOverflow.Ellipsis,
+                                    color = if (selected) colors.textPrimary else colors.textSecondary)
+                            }
+                            HorizontalDivider(thickness = 1.dp, color = if (selected) colors.textPrimary else colors.hairline)
                         }
                     }
                 }
-
                 val openThread: (String) -> Unit = { id -> onOpenThread(id) }
                 when (tabs[tabIndex]) {
                     InspectorTab.Subagents -> SubagentsTab(subagents, openThread, Modifier.weight(1f))
@@ -130,8 +106,7 @@ fun ThreadInspectorSheet(
 
 private fun tabLabel(tab: InspectorTab, subagents: SubagentsState, queue: QueueState, git: GitState): String {
     val count = when (tab) {
-        InspectorTab.Subagents -> subagents.tasks.count { it.status.isLive }.takeIf { it > 0 }
-            ?: subagents.tasks.size.takeIf { subagents.loaded && it > 0 }
+        InspectorTab.Subagents -> subagents.tasks.size.takeIf { subagents.loaded && it > 0 }
         InspectorTab.Queue -> queue.queue?.items?.size?.takeIf { it > 0 }
         InspectorTab.Git -> git.status?.changes?.size?.takeIf { it > 0 }
     }

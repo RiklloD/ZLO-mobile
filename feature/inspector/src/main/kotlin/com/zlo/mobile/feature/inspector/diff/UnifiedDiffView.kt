@@ -1,21 +1,14 @@
 package com.zlo.mobile.feature.inspector.diff
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +35,7 @@ private const val MAX_RENDERED_LINES = 4_000
 private val DiffTextStyle = TextStyle(
     fontFamily = FontFamily.Monospace,
     fontSize = 12.sp,
-    lineHeight = 17.sp,
+    lineHeight = 19.sp,
 )
 
 /** Standalone scrollable diff for a raw patch. */
@@ -79,10 +74,17 @@ fun LazyListScope.unifiedDiffItems(files: List<DiffFile>, truncated: Boolean) {
                 clipped = true
                 return@forEachIndexed
             }
-            val shown = if (hunk.lines.size > budget) hunk.copy(lines = hunk.lines.take(budget)) else hunk
-            if (shown.lines.size < hunk.lines.size) clipped = true
-            budget -= shown.lines.size
-            item(key = "file-$fileIndex-hunk-$hunkIndex") { DiffHunkBlock(shown) }
+            val count = minOf(budget, hunk.lines.size)
+            if (count < hunk.lines.size) clipped = true
+            budget -= count
+            val prefix = "file-$fileIndex-hunk-$hunkIndex"
+            item(key = prefix) {
+                Text(hunk.header + if (hunk.incomplete) "  (incomplete)" else "",
+                    Modifier.fillMaxWidth().background(ZloTheme.colors.surfaceElevated).padding(8.dp),
+                    style = DiffTextStyle, color = ZloTheme.colors.textSecondary)
+            }
+            val digits = maxOf(hunk.oldStart + hunk.oldCount, hunk.newStart + hunk.newCount).toString().length
+            items(count, key = { "$prefix-$it" }) { DiffLineRow(hunk.lines[it], digits) }
         }
     }
     if (clipped) {
@@ -131,46 +133,6 @@ private fun DiffFileHeader(file: DiffFile) {
 }
 
 @Composable
-private fun DiffHunkBlock(hunk: DiffHunk) {
-    val colors = ZloTheme.colors
-    val shape = RoundedCornerShape(10.dp)
-    val digits = remember(hunk) {
-        val maxNo = maxOf(hunk.oldStart + hunk.oldCount, hunk.newStart + hunk.newCount)
-        maxNo.toString().length.coerceAtLeast(2)
-    }
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 8.dp)
-            .clip(shape)
-            .background(colors.codeBg)
-            .border(0.5.dp, colors.hairline, shape),
-    ) {
-        val viewport = maxWidth
-        Column(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .widthIn(min = viewport)
-                .width(IntrinsicSize.Max)
-                .padding(vertical = 4.dp),
-        ) {
-            Text(
-                text = hunk.header + if (hunk.incomplete) "  (incomplete)" else "",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.surfaceElevated)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                style = DiffTextStyle,
-                color = colors.textTertiary,
-                maxLines = 1,
-                softWrap = false,
-            )
-            hunk.lines.forEach { line -> DiffLineRow(line, digits) }
-        }
-    }
-}
-
-@Composable
 private fun DiffLineRow(line: DiffLine, digits: Int) {
     val colors = ZloTheme.colors
     val (bg, fg, sign) = when (line.type) {
@@ -179,14 +141,13 @@ private fun DiffLineRow(line: DiffLine, digits: Int) {
         DiffLineType.Context -> Triple(Color.Transparent, colors.textPrimary, " ")
         DiffLineType.Meta -> Triple(Color.Transparent, colors.textTertiary, " ")
     }
-    val gutterWidth = (digits * 7 + 8).dp
+    val gutterWidth = with(LocalDensity.current) { (digits * 8).sp.toDp() + 8.dp }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(bg),
     ) {
-        GutterNumber(line.oldLineNumber, gutterWidth)
-        GutterNumber(line.newLineNumber, gutterWidth)
+        GutterNumber(line.newLineNumber ?: line.oldLineNumber, gutterWidth)
         Text(
             text = sign,
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -197,9 +158,8 @@ private fun DiffLineRow(line: DiffLine, digits: Int) {
             text = line.content.replace("\t", "    "),
             modifier = Modifier.padding(end = 12.dp),
             style = DiffTextStyle,
-            color = if (line.type == DiffLineType.Context) colors.textPrimary else fg,
-            softWrap = false,
-            maxLines = 1,
+            color = lerp(colors.textPrimary, fg, .55f),
+            softWrap = true,
         )
     }
 }
@@ -212,7 +172,7 @@ private fun GutterNumber(number: Int?, width: androidx.compose.ui.unit.Dp) {
             .width(width)
             .padding(end = 4.dp),
         style = DiffTextStyle,
-        color = ZloTheme.colors.textTertiary,
+        color = ZloTheme.colors.textSecondary,
         textAlign = TextAlign.End,
         maxLines = 1,
     )

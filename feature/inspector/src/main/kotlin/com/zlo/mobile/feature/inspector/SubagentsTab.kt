@@ -1,7 +1,9 @@
 package com.zlo.mobile.feature.inspector
 
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -26,14 +28,13 @@ import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,8 +46,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zlo.mobile.core.model.LineageLink
@@ -55,6 +54,9 @@ import com.zlo.mobile.core.model.TaskStatus
 import com.zlo.mobile.core.model.TaskView
 import com.zlo.mobile.core.model.ThreadLineageResponse
 import com.zlo.mobile.core.model.ZloRepository
+import com.zlo.mobile.core.ui.components.ProviderMark
+import com.zlo.mobile.core.ui.components.ZloEmptyState
+import com.zlo.mobile.core.ui.components.ZloSectionHeader
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -144,9 +146,9 @@ internal class SubagentsState(
                 .onSuccess { res ->
                     notify(
                         if (res.ok) {
-                            "Offloaded to ${peer.label}" + (res.taskId?.let { " · task $it" } ?: "")
+                            "Sent to ${peer.label}"
                         } else {
-                            res.message ?: res.error ?: "Offload failed"
+                            res.message ?: res.error ?: "Couldn’t send this thread"
                         },
                     )
                     if (res.ok) pollTasks()
@@ -181,50 +183,26 @@ internal fun SubagentsTab(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item(key = "actions") {
-            QuickActionsRow(
-                busy = state.busy,
-                canOffload = usablePeers.isNotEmpty(),
-                onFork = { showFork = true },
-                onOffload = { showOffload = true },
-            )
-        }
-
-        state.lineage?.let { lineage ->
-            if (lineage.hasLinks()) {
-                item(key = "lineage") { LineageSection(lineage, onOpenThread) }
-            }
-        }
-
-        item(key = "tasks-label") {
-            SectionLabel(if (state.tasks.isEmpty()) "Subagents" else "Subagents · ${state.tasks.size}")
-        }
-
         state.error?.let { msg ->
             item(key = "error") { InlineError(msg, onRetry = state::load) }
         }
 
         when {
-            state.loading && !state.loaded -> item(key = "loading") { LoadingRow() }
+            state.loading && !state.loaded -> item(key = "loading") { LoadingRows() }
             state.tasks.isEmpty() && state.loaded && state.error == null -> item(key = "empty") {
-                Text(
-                    text = "No delegated subagents on this thread yet.",
-                    modifier = Modifier.padding(vertical = 12.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = ZloTheme.colors.textSecondary,
-                )
+                ZloEmptyState("No subagents yet", "When you delegate work in this thread, you can follow it here.")
             }
         }
-
-        val sorted = state.tasks.sortedWith(
-            compareByDescending<TaskView> { it.status.isLive }.thenByDescending { it.createdAt },
-        )
-        items(sorted, key = { it.taskId }) { task ->
-            TaskCard(
-                task = task,
-                onOpenThread = onOpenThread,
-                onCancel = { confirmCancel = task },
-            )
+        val tree = taskTree(state.tasks)
+        items(tree, key = { it.first.taskId }) { (task, depth) ->
+            TaskRow(task, depth, onOpenThread, onCancel = { confirmCancel = task })
+        }
+        state.lineage?.takeIf { it.hasLinks() }?.let { lineage ->
+            item(key = "lineage") { LineageSection(lineage, onOpenThread) }
+        }
+        item(key = "actions") {
+            HorizontalDivider(color = ZloTheme.colors.hairline)
+            QuickActionsRow(state.busy, usablePeers.isNotEmpty(), { showFork = true }, { showOffload = true })
         }
     }
 
@@ -250,7 +228,7 @@ internal fun SubagentsTab(
     confirmCancel?.let { task ->
         ConfirmDialog(
             title = "Cancel subagent?",
-            message = "Stops \"${task.title.ifBlank { "this task" }}\" on ${task.engineLabel}. Work done so far stays in its thread.",
+            message = "Stops \"${task.title.ifBlank { "this task" }}\". Work done so far stays in its thread.",
             confirmLabel = "Cancel task",
             onConfirm = { state.cancel(task) },
             onDismiss = { confirmCancel = null },
@@ -260,18 +238,6 @@ internal fun SubagentsTab(
 
 private fun ThreadLineageResponse.hasLinks() =
     delegatedFrom != null || forkedFrom != null || forks.isNotEmpty() || mergesIn.isNotEmpty() || mergesOut.isNotEmpty()
-
-@Composable
-private fun LoadingRow() {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 24.dp),
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-    }
-}
 
 @Composable
 private fun QuickActionsRow(
@@ -287,16 +253,16 @@ private fun QuickActionsRow(
                 .padding(top = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedButton(onClick = onFork, enabled = !busy, modifier = Modifier.weight(1f)) {
+            TextButton(onClick = onFork, enabled = !busy, modifier = Modifier.weight(1f)) {
                 Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(6.dp))
                 Text("Fork thread")
             }
             if (canOffload) {
-                OutlinedButton(onClick = onOffload, enabled = !busy, modifier = Modifier.weight(1f)) {
+                TextButton(onClick = onOffload, enabled = !busy, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
-                    Text("Offload", maxLines = 1)
+                    Text("Send to computer")
                 }
             }
         }
@@ -314,7 +280,7 @@ private fun QuickActionsRow(
 @Composable
 private fun LineageSection(lineage: ThreadLineageResponse, onOpenThread: (String) -> Unit) {
     Column {
-        SectionLabel("Lineage")
+        ZloSectionHeader("Related threads")
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -347,140 +313,78 @@ private fun LineageChip(prefix: String, link: LineageLink, onOpenThread: (String
     )
 }
 
-@Composable
-private fun taskStatusColors(status: TaskStatus): Pair<Color, Color> {
-    val c = ZloTheme.colors
-    return when (status) {
-        TaskStatus.STARTING, TaskStatus.RUNNING, TaskStatus.WAITING_CHILDREN -> c.statusWorking to c.statusWorkingBg
-        TaskStatus.WAITING -> c.statusLimited to c.statusLimitedBg
-        TaskStatus.COMPLETED -> c.statusDone to c.statusDoneBg
-        TaskStatus.FAILED, TaskStatus.INTERRUPTED -> c.statusFailed to c.statusFailedBg
-        TaskStatus.CANCELLED, TaskStatus.UNKNOWN -> c.textSecondary to c.surfaceElevated
+/** Keep descendants with their parent. Partial snapshots can contain orphans or cycles. */
+internal fun taskTree(tasks: List<TaskView>): List<Pair<TaskView, Int>> {
+    val ordered = tasks.sortedWith(compareByDescending<TaskView> { it.status.isLive }.thenByDescending { it.createdAt })
+    val children = ordered.groupBy { it.parentThreadId }
+    val linked = ordered.mapNotNull { it.childThreadId?.takeIf(String::isNotBlank) }.toSet()
+    val seen = mutableSetOf<String>()
+    return buildList {
+        val stack = ArrayDeque<Pair<TaskView, Int>>()
+        for (root in ordered.filterNot { it.parentThreadId in linked } + ordered) {
+            stack.addLast(root to 0)
+            while (stack.isNotEmpty()) {
+                val (task, depth) = stack.removeLast()
+                if (!seen.add(task.taskId)) continue
+                add(task to depth)
+                val child = task.childThreadId?.takeIf(String::isNotBlank) ?: continue
+                children[child].orEmpty().asReversed().forEach { stack.addLast(it to depth + 1) }
+            }
+        }
     }
 }
 
 @Composable
-private fun TaskCard(
-    task: TaskView,
-    onOpenThread: (String) -> Unit,
-    onCancel: () -> Unit,
-) {
+private fun TaskRow(task: TaskView, depth: Int, onOpenThread: (String) -> Unit, onCancel: () -> Unit) {
     val colors = ZloTheme.colors
-    val shape = RoundedCornerShape(14.dp)
-    val (fg, bg) = taskStatusColors(task.status)
     val duration by taskDuration(task)
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(0.5.dp, colors.hairline, shape),
-        shape = shape,
-        color = colors.surfaceCard,
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                InspectorPill(
-                    label = if (task.cancelRequested && task.status.isLive) "Cancelling…" else task.status.label,
-                    fg = fg,
-                    bg = bg,
-                )
-                Text(
-                    text = task.engineLabel,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                duration?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
-                }
+    val child = task.childThreadId?.takeIf(String::isNotBlank)
+    val statusColor = when (task.status) {
+        TaskStatus.STARTING, TaskStatus.RUNNING, TaskStatus.WAITING_CHILDREN -> colors.statusWorking
+        TaskStatus.WAITING -> colors.statusNeedsInput
+        TaskStatus.COMPLETED -> colors.statusDone
+        TaskStatus.FAILED, TaskStatus.INTERRUPTED -> colors.statusFailed
+        TaskStatus.CANCELLED, TaskStatus.UNKNOWN -> colors.textSecondary
+    }
+    Row(Modifier.fillMaxWidth().padding(start = (depth.coerceAtMost(3) * 16).dp)
+        .clickable(enabled = child != null, onClickLabel = "Open thread") { child?.let(onOpenThread) }
+        .padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (depth > 0) Icon(Icons.Filled.SubdirectoryArrowRight, "Nested subagent", Modifier.size(16.dp), tint = colors.textSecondary)
+        ProviderMark(task.provider ?: task.runtime, Modifier.padding(top = 2.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(task.title.ifBlank { task.role ?: "Subagent task" }, style = MaterialTheme.typography.titleMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(6.dp).background(statusColor, CircleShape))
+                val label = if (task.cancelRequested && task.status.isLive) "Cancelling…" else task.status.label
+                Text(listOfNotNull(label, task.model?.takeIf(String::isNotBlank)?.let(::modelName), duration).joinToString(" · "),
+                    color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = task.title.ifBlank { task.role ?: "Subagent task" },
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.textPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-
             val progress = task.progress
-            if (task.status.isLive && progress != null) {
-                progress.lastTool?.takeIf { it.isNotBlank() }?.let { tool ->
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "▸ $tool" + if (progress.toolCount > 0) "  ·  ${progress.toolCount} tools" else "",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.statusWorking,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                progress.latestOutput?.takeIf { it.isNotBlank() }?.let { out ->
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = out.trim(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(0.dp),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = colors.textSecondary,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (progress.silentSeconds >= 60) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Quiet for ${formatSeconds(progress.silentSeconds)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textTertiary,
-                    )
-                }
+            val detail = if (task.status.isLive) progress?.latestOutput?.takeIf(String::isNotBlank) ?: progress?.lastTool
+                else task.error ?: task.summary
+            if (!detail.isNullOrBlank()) Text(detail.trim(), style = MaterialTheme.typography.bodyMedium,
+                color = if (task.error != null) colors.danger else colors.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (task.status.isLive && progress != null && progress.silentSeconds >= 60) {
+                Text("Quiet for ${formatSeconds(progress.silentSeconds)}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             }
-            if (task.pendingChildren > 0) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "${task.pendingChildren} nested subagent${if (task.pendingChildren == 1) "" else "s"} pending",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.textTertiary,
-                )
-            }
-            if (!task.status.isLive) {
-                (task.error ?: task.summary)?.takeIf { it.isNotBlank() }?.let { text ->
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = text.trim(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (task.error != null) colors.statusFailed else colors.textSecondary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            val childId = task.childThreadId
-            val canCancel = task.status.isLive && !task.cancelRequested
-            if (childId != null || canCancel) {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (childId != null) {
-                        OutlinedButton(onClick = { onOpenThread(childId) }) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Open thread")
-                        }
-                    }
-                    if (canCancel) {
-                        TextButton(onClick = onCancel) {
-                            Icon(Icons.Filled.Close, null, Modifier.size(16.dp), tint = colors.statusFailed)
-                            Spacer(Modifier.size(4.dp))
-                            Text("Cancel", color = colors.statusFailed)
-                        }
-                    }
-                }
-            }
+            if (task.pendingChildren > 0) Text("Waiting for ${task.pendingChildren} more", style = MaterialTheme.typography.bodySmall)
         }
+        if (task.status.isLive && !task.cancelRequested) {
+            IconButton(onClick = onCancel) { Icon(Icons.Filled.Close, "Cancel ${task.title}", Modifier.size(18.dp), tint = colors.textSecondary) }
+        } else if (child != null) {
+            Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open thread", Modifier.size(18.dp), tint = colors.textSecondary)
+        }
+    }
+}
+
+private fun modelName(id: String): String {
+    if (!id.startsWith("claude-") && !id.startsWith("gpt-") && !id.startsWith("gemini-")) return id
+    val name = if (id.startsWith("claude-")) {
+        id.removePrefix("claude-").replace(Regex("([a-z]+)-(\\d+)-(\\d+)$"), "$1-$2.$3")
+    } else id
+    return name.split('-').joinToString(" ") {
+        if (it == "gpt") "GPT" else it.replaceFirstChar { ch -> ch.uppercase() }
     }
 }
 
@@ -549,11 +453,11 @@ private fun OffloadDialog(
     var instruction by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Offload to linked machine") },
+        title = { Text("Send to computer") },
         text = {
             Column {
                 Text(
-                    "Continue this thread's work on another ZLO host you have linked.",
+                    "Continue this thread on a linked computer.",
                     style = MaterialTheme.typography.bodySmall,
                     color = ZloTheme.colors.textSecondary,
                 )
@@ -563,7 +467,7 @@ private fun OffloadDialog(
                     ChoiceRow(
                         selected = selected == peer,
                         title = peer.label,
-                        subtitle = if (readOnly) "Read-only access — cannot run work" else "Access: ${peer.access}",
+                        subtitle = if (readOnly) "Read-only access — cannot run work" else "Can run tasks",
                         enabled = !readOnly,
                         onSelect = { selected = peer },
                     )
@@ -583,7 +487,7 @@ private fun OffloadDialog(
             TextButton(
                 enabled = selected != null,
                 onClick = { selected?.let { onOffload(it, instruction) } },
-            ) { Text("Offload") }
+            ) { Text("Send") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
