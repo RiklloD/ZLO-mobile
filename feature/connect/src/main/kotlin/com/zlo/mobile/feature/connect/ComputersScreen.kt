@@ -1,26 +1,23 @@
 package com.zlo.mobile.feature.connect
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,12 +25,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zlo.mobile.core.model.AppContainer
 import com.zlo.mobile.core.net.TransportRules
+import com.zlo.mobile.core.ui.components.ZloPrimaryButton
+import com.zlo.mobile.core.ui.components.ZloTextButton
+import com.zlo.mobile.core.ui.components.ZloTopBar
 import com.zlo.mobile.core.ui.theme.ZloTheme
 
 /** Which single thing the pairing flow shows for a [ConnectUiState]; both Connect and Computers use it. */
@@ -101,48 +100,32 @@ internal fun ComputersScreenImpl(
     val activeId by container.connectionStore.activeEnvironmentId.collectAsStateWithLifecycle()
     val colors = ZloTheme.colors
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.surfaceCanvas)
-            .statusBarsPadding()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text("Computers", style = MaterialTheme.typography.headlineSmall, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
-
-        SectionLabel("Pair a computer")
-        ZloCard {
-            PairingSteps(state = state, vm = vm) {
-                Button(
-                    onClick = {
-                        vm.reset()
-                        onOpenInbox()
-                    },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
-                ) { Text("Open Inbox", fontWeight = FontWeight.SemiBold) }
-                TextButton(onClick = vm::reset, modifier = Modifier.fillMaxWidth()) {
-                    Text("Pair another computer", color = colors.textSecondary)
+    Column(Modifier.fillMaxSize().background(colors.surfaceCanvas).imePadding()) {
+        ZloTopBar("Computers")
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+            HostList(container)
+            if (activeId != null) {
+                TextButton(onClick = onManageDevices, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(Icons.Rounded.Devices, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Paired devices")
                 }
             }
+            Spacer(Modifier.height(24.dp))
+            HorizontalDivider(color = colors.hairline)
+            Spacer(Modifier.height(24.dp))
+            Text("Pair a computer", style = MaterialTheme.typography.titleMedium)
+            if (scanStepFor(state) == ScanStep.Idle) {
+                Spacer(Modifier.height(6.dp))
+                Text("Open ZLO → Settings → Computers on the computer you want to pair.",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+            }
+            Spacer(Modifier.height(20.dp))
+            PairingSteps(state = state, vm = vm) {
+                ZloPrimaryButton("Open inbox", { vm.reset(); onOpenInbox() }, Modifier.fillMaxWidth())
+                ZloTextButton("Pair another computer", vm::reset, Modifier.fillMaxWidth())
+            }
+            Spacer(Modifier.height(24.dp))
         }
-
-        SectionLabel("Paired computers")
-        HostList(container = container)
-
-        OutlinedButton(
-            onClick = onManageDevices,
-            enabled = activeId != null,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(14.dp),
-        ) {
-            Icon(Icons.Rounded.Devices, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Manage paired devices")
-        }
-        Spacer(Modifier.height(8.dp))
     }
 }

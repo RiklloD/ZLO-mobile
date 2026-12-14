@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,11 +15,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,15 +30,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +60,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zlo.mobile.core.model.AppContainer
 import com.zlo.mobile.core.model.PairClient
+import com.zlo.mobile.core.ui.components.ZloPrimaryButton
+import com.zlo.mobile.core.ui.components.ZloSecondaryButton
+import com.zlo.mobile.core.ui.components.ZloTextButton
 import com.zlo.mobile.core.ui.theme.ZloTheme
 
 @Composable
@@ -91,8 +93,6 @@ internal fun ConnectScreenImpl(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 8.dp),
@@ -104,20 +104,18 @@ internal fun ConnectScreenImpl(
                     }
                 }
             }
-            Spacer(Modifier.height(40.dp))
-            Text(
-                "Connect your computer",
-                style = MaterialTheme.typography.headlineMedium,
-                color = colors.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Pair this phone with ZLO on your Mac or another computer.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.textSecondary,
-            )
-            Spacer(Modifier.height(40.dp))
+            Spacer(Modifier.height(52.dp))
+            Text("ZLO", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp, color = colors.textPrimary)
+            Spacer(Modifier.height(32.dp))
+            if (scanStepFor(state) == ScanStep.Idle) {
+                Text("Connect your computer", style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                Spacer(Modifier.height(8.dp))
+                Text("On your computer, open ZLO and go to Settings → Computers.",
+                    style = MaterialTheme.typography.bodyLarge, color = colors.textSecondary)
+                Spacer(Modifier.height(32.dp))
+            }
             PairingSteps(state = state, vm = vm)
             Spacer(Modifier.height(24.dp))
         }
@@ -143,7 +141,7 @@ internal fun PairingSteps(
         if (step == ScanStep.Scanning) vm.openScanner(false) else vm.reset()
     }
 
-    Column(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+    Column(modifier = Modifier.fillMaxWidth().animateContentSize(tween(160))) {
         when (step) {
             ScanStep.Idle -> {
                 Button(
@@ -151,16 +149,13 @@ internal fun PairingSteps(
                         focus.clearFocus()
                         vm.openScanner(true)
                     },
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    shape = RoundedCornerShape(10.dp),
                 ) {
                     Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(10.dp))
                     Text("Scan QR code", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 }
-                Spacer(Modifier.height(10.dp))
-                Help("On the computer, open ZLO → Settings → Computers.", centered = true)
-
                 Spacer(Modifier.height(28.dp))
                 OrDivider()
                 Spacer(Modifier.height(24.dp))
@@ -184,17 +179,14 @@ internal fun PairingSteps(
                         autoCorrectEnabled = false,
                     ),
                     keyboardActions = KeyboardActions(onGo = { if (state.address.isNotBlank()) submit() }),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = colors.borderStrong,
+                        unfocusedContainerColor = colors.surfaceCard, focusedContainerColor = colors.surfaceCard),
                 )
                 Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = submit,
-                    enabled = state.address.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
-                ) { Text("Connect", fontWeight = FontWeight.Medium) }
-                Spacer(Modifier.height(10.dp))
-                Help("Find it in the Tailscale app on the computer.", centered = true)
+                ZloSecondaryButton("Connect", submit, Modifier.fillMaxWidth(), state.address.isNotBlank())
+                Spacer(Modifier.height(12.dp))
+                Help("Find the address in Tailscale on your computer.")
             }
 
             ScanStep.Scanning -> QrScannerPanel(
@@ -202,14 +194,13 @@ internal fun PairingSteps(
                 onCancel = { vm.openScanner(false) },
             )
 
-            is ScanStep.Working -> Row(
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text(step.label, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary, modifier = Modifier.weight(1f))
-                TextButton(onClick = vm::reset) { Text("Cancel", color = colors.textSecondary) }
+            is ScanStep.Working -> {
+                Question(step.label)
+                Spacer(Modifier.height(20.dp))
+                LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.textSecondary,
+                    trackColor = colors.surfaceElevated)
+                Spacer(Modifier.height(16.dp))
+                QuietButton("Cancel", onClick = vm::reset)
             }
 
             is ScanStep.Confirm -> {
@@ -257,7 +248,9 @@ internal fun PairingSteps(
                         autoCorrectEnabled = false,
                     ),
                     keyboardActions = KeyboardActions(onDone = { vm.pairWithCode() }),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = colors.borderStrong,
+                        unfocusedContainerColor = colors.surfaceCard, focusedContainerColor = colors.surfaceCard),
                 )
                 Spacer(Modifier.height(16.dp))
                 PrimaryButton("Pair", enabled = PairingLinkParser.isCompleteCode(state.code), onClick = vm::pairWithCode)
@@ -266,7 +259,7 @@ internal fun PairingSteps(
 
             is ScanStep.Connected -> {
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -302,31 +295,18 @@ private fun Question(text: String) {
 }
 
 @Composable
-private fun Help(text: String, centered: Boolean = false) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = ZloTheme.colors.textTertiary,
-        textAlign = if (centered) TextAlign.Center else TextAlign.Start,
-        modifier = Modifier.fillMaxWidth(),
-    )
+private fun Help(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = ZloTheme.colors.textSecondary)
 }
 
 @Composable
 private fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth().height(56.dp),
-        shape = RoundedCornerShape(16.dp),
-    ) { Text(text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
+    ZloPrimaryButton(text, onClick, Modifier.fillMaxWidth(), enabled)
 }
 
 @Composable
 private fun QuietButton(text: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        Text(text, color = ZloTheme.colors.textSecondary)
-    }
+    ZloTextButton(text, onClick, Modifier.fillMaxWidth())
 }
 
 @Composable
@@ -334,7 +314,7 @@ private fun OrDivider() {
     val colors = ZloTheme.colors
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         HorizontalDivider(modifier = Modifier.weight(1f), color = colors.hairline)
-        Text("or", style = MaterialTheme.typography.labelMedium, color = colors.textTertiary, modifier = Modifier.padding(horizontal = 14.dp))
+        Text("or", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary, modifier = Modifier.padding(horizontal = 14.dp))
         HorizontalDivider(modifier = Modifier.weight(1f), color = colors.hairline)
     }
 }

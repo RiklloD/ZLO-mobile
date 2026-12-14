@@ -1,43 +1,35 @@
 package com.zlo.mobile.feature.connect
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
-import com.zlo.mobile.core.net.SmartPairingCapable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,15 +38,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zlo.mobile.core.model.AppContainer
 import com.zlo.mobile.core.model.ConnectionStatus
-import com.zlo.mobile.core.model.RouteKind
 import com.zlo.mobile.core.model.SavedEnvironment
-import com.zlo.mobile.core.ui.components.ProfileMonogram
+import com.zlo.mobile.core.net.SmartPairingCapable
+import com.zlo.mobile.core.ui.components.ZloSheet
+import com.zlo.mobile.core.ui.components.ZloTextButton
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import kotlinx.coroutines.launch
 
@@ -68,62 +61,19 @@ internal fun HostSwitcherSheetImpl(
     onScanQr: () -> Unit = onAddHost,
 ) {
     val activeId by container.connectionStore.activeEnvironmentId.collectAsStateWithLifecycle()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val colors = ZloTheme.colors
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surfaceCard,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("ZLO computers", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
-            Text(
-                "Switch which computer this phone monitors.",
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.textSecondary,
-            )
-            Spacer(Modifier.height(4.dp))
-
-            HostList(container = container, onSelected = onDismiss)
-
-            Spacer(Modifier.height(4.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = onScanQr,
-                    modifier = Modifier.weight(1f).height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Scan QR")
+    ZloSheet(onDismiss) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+            Text("Switch computer", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(12.dp))
+            HostList(container, onSelected = onDismiss)
+            HorizontalDivider(color = ZloTheme.colors.hairline)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                ZloTextButton("Pair a computer", onAddHost)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onScanQr) { Icon(Icons.Rounded.QrCodeScanner, "Scan QR code") }
+                IconButton(onClick = onManageDevices, enabled = activeId != null) {
+                    Icon(Icons.Rounded.Devices, "Paired devices")
                 }
-                OutlinedButton(
-                    onClick = onAddHost,
-                    modifier = Modifier.weight(1f).height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Add Host")
-                }
-            }
-            OutlinedButton(
-                onClick = onManageDevices,
-                enabled = activeId != null,
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-                Icon(Icons.Rounded.Devices, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Manage Paired Devices")
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -137,7 +87,7 @@ internal fun HostSwitcherSheetImpl(
 @Composable
 internal fun HostList(
     container: AppContainer,
-    onSelected: () -> Unit = {},
+    onSelected: (() -> Unit)? = null,
 ) {
     val store = container.connectionStore
     val environments by store.environments.collectAsStateWithLifecycle()
@@ -153,7 +103,7 @@ internal fun HostList(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (environments.isEmpty()) {
-            Text("No computers paired yet.", color = colors.textTertiary, modifier = Modifier.padding(vertical = 16.dp))
+            Text("No computers paired yet.", color = colors.textSecondary, modifier = Modifier.padding(vertical = 16.dp))
         }
 
         environments.forEach { env ->
@@ -161,11 +111,12 @@ internal fun HostList(
             HostRow(
                 env = env,
                 isActive = isActive,
+                manage = onSelected == null,
                 status = if (isActive) status else null,
                 onSelect = {
                     scope.launch {
                         if (!isActive) store.setActiveEnvironment(env.environmentId)
-                        onSelected()
+                        onSelected?.invoke()
                     }
                 },
                 onEditRoute = {
@@ -175,6 +126,11 @@ internal fun HostList(
                 },
                 onRemove = { pendingRemoval = env },
             )
+            if (isActive && onSelected == null && (status is ConnectionStatus.Error || status is ConnectionStatus.AuthError)) {
+                Text(if (status is ConnectionStatus.AuthError) "Scan a new QR code below to restore access."
+                    else "Check that ZLO is running and Tailscale is connected on both devices.",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+            }
         }
     }
 
@@ -214,7 +170,7 @@ internal fun HostList(
                         }
                         val smart = container.pairingService as? SmartPairingCapable
                         if (smart == null) {
-                            routeError = "Route update is unavailable."
+                            routeError = "Can’t change the address right now."
                             return@TextButton
                         }
                         routeSaving = true
@@ -231,7 +187,7 @@ internal fun HostList(
                                 }
                         }
                     },
-                ) { Text(if (routeSaving) "Verifying…" else "Save & Verify") }
+                ) { Text(if (routeSaving) "Verifying…" else "Verify and save") }
             },
             dismissButton = {
                 TextButton(enabled = !routeSaving, onClick = { editingRouteEnv = null }) { Text("Cancel") }
@@ -245,8 +201,7 @@ internal fun HostList(
             title = { Text("Remove ${env.label}?") },
             text = {
                 Text(
-                    "This phone forgets the computer and its device token. To revoke the token on the computer too, " +
-                        "use Manage Paired Devices there (or from another device) first.",
+                    "This only removes the computer from this phone. To end access on the computer too, revoke this phone in Paired devices on another device first.",
                 )
             },
             confirmButton = {
@@ -264,65 +219,43 @@ internal fun HostList(
 private fun HostRow(
     env: SavedEnvironment,
     isActive: Boolean,
+    manage: Boolean,
     status: ConnectionStatus?,
     onSelect: () -> Unit,
     onEditRoute: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val colors = ZloTheme.colors
-    val shape = RoundedCornerShape(16.dp)
-    val routeUrl = (status as? ConnectionStatus.Live)?.activeRouteUrl ?: env.primaryUrl.orEmpty()
-    val routeKind = env.routes.firstOrNull { it.url == routeUrl }?.kind
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = if (isActive) 1.dp else 0.5.dp,
-                color = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else colors.hairline,
-                shape = shape,
-            )
-            .background(if (isActive) colors.surfaceElevated else colors.surfaceCard, shape)
-            .clickable(onClick = onSelect)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ProfileMonogram(name = env.label, size = 40.dp)
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatusDot(statusColorFor(status, isActive, colors))
-                Text(
-                    env.label,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (isActive) {
-                    Icon(Icons.Rounded.CheckCircle, contentDescription = "Active", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+    val url = (status as? ConnectionStatus.Live)?.activeRouteUrl ?: env.primaryUrl.orEmpty()
+    var menu by remember(env.environmentId) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clickable(enabled = !manage || !isActive, onClick = onSelect)
+            .padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Rounded.Computer, null, tint = colors.textSecondary)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(env.label, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium)
+                    if (isActive) Icon(Icons.Rounded.Check, "Selected", Modifier.size(16.dp))
                 }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusDot(statusColorFor(status, isActive, colors), size = 7.dp)
+                    Text(if (isActive) statusLabelFor(status) else "Paired", color = colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Text(url.removePrefix("https://").removePrefix("http://"), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
             }
-            MonoText(routeUrl.removePrefix("https://").removePrefix("http://"))
-            val meta = listOfNotNull(
-                if (isActive) statusLabelFor(status) else null,
-                routeKind?.let { kindLabel(it) },
-                env.serverVersion?.let { "ZLO $it" },
-                if (env.legacyToken) "legacy token" else null,
-            ).joinToString(" · ")
-            Text(meta, style = MaterialTheme.typography.labelSmall, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = onEditRoute) {
-            Icon(Icons.Rounded.Tune, contentDescription = "Change port for ${env.label}", tint = colors.textTertiary)
-        }
-        IconButton(onClick = onRemove) {
-            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove ${env.label}", tint = colors.textTertiary)
+        if (manage) Box {
+            IconButton(onClick = { menu = true }) {
+                Icon(Icons.Rounded.MoreHoriz, "Manage ${env.label}", tint = colors.textSecondary)
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = colors.surfaceElevated) {
+                DropdownMenuItem(text = { Text("Change address or port") }, onClick = { menu = false; onEditRoute() })
+                DropdownMenuItem(text = { Text("Remove computer", color = colors.danger) }, onClick = { menu = false; onRemove() })
+            }
         }
     }
-}
-
-private fun kindLabel(kind: RouteKind) = when (kind) {
-    RouteKind.TAILNET -> "Tailnet"
-    RouteKind.DIRECT -> "Direct"
-    RouteKind.LOCAL_DEV -> "Local dev"
 }
