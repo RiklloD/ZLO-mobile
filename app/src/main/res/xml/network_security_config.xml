@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android network_security_config cannot express CIDR ranges like Tailscale's 100.64.0.0/10.
+  We permit cleartext here and strictly enforce an OkHttp CleartextAllowlistInterceptor
+  (HTTPS everywhere; HTTP only to loopback, 100.64.0.0/10 CGNAT tailnet IPs, or explicitly confirmed hosts).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

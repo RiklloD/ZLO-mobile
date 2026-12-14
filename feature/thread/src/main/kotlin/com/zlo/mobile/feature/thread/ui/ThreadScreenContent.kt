@@ -1,0 +1,476 @@
+package com.zlo.mobile.feature.thread.ui
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zlo.mobile.core.model.AttachmentView
+import com.zlo.mobile.core.model.StreamStatus
+import com.zlo.mobile.core.ui.components.ZloEmptyState
+import com.zlo.mobile.core.ui.components.shortModelLabel
+import com.zlo.mobile.core.ui.theme.ZloTheme
+import com.zlo.mobile.feature.thread.PendingAttachment
+import com.zlo.mobile.feature.thread.PollMode
+import com.zlo.mobile.feature.thread.ThreadUiState
+import com.zlo.mobile.feature.thread.ThreadViewModel
+import com.zlo.mobile.feature.thread.TranscriptItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+private const val BOTTOM_ANCHOR = "bottom-anchor"
+private const val LOAD_EARLIER = "load-earlier"
+
+@Composable
+internal fun ThreadScreenContent(
+    vm: ThreadViewModel,
+    state: ThreadUiState,
+    onBack: () -> Unit,
+    onOpenThread: (String) -> Unit,
+    onOpenInspector: (String) -> Unit,
+) {
+    val colors = ZloTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var showRoute by remember { mutableStateOf(false) }
+    var inspectAttachment by remember { mutableStateOf<AttachmentView?>(null) }
+
+    // Toasts → snackbar.
+    val toast = state.ephemeral.toast
+    LaunchedEffect(toast?.id) {
+        if (toast != null) {
+            snackbar.showSnackbar(toast.message, duration = if (toast.isError) SnackbarDuration.Long else SnackbarDuration.Short)
+            vm.dismissToast(toast.id)
+        }
+    }
+    val openRequest by vm.openThreadRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(openRequest) {
+        openRequest?.let {
+            vm.consumeOpenThread()
+            onOpenThread(it)
+        }
+    }
+
+    val maxBytes = vm.attachmentLimits.maxFileBytes
+    fun onPicked(uri: Uri?) {
+        if (uri == null) return
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { readAttachment(context, uri, maxBytes) }
+            result.onSuccess(vm::addAttachment).onFailure { vm.reportError(it.message ?: "Couldn't read that file.") }
+        }
+    }
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { onPicked(it) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { onPicked(it) }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(colors.surfaceCanvas)
+            // The app Scaffold already pads system bars; consume them so imePadding()
+            // below only adds the keyboard height beyond the nav bar.
+            .consumeWindowInsets(WindowInsets.systemBars),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            ThreadTopBar(state, onBack, onOpenThread, onOpenInspector)
+            HorizontalDivider(thickness = 0.5.dp, color = colors.hairline)
+            AttentionStrip(
+                gate = state.gate,
+                requests = state.agentRequests,
+                goal = state.activeGoal,
+                busyActions = state.ephemeral.busyActions,
+                onResolveGate = { g, res, always, feedback -> vm.resolveGate(g, res, always, feedback) },
+                onAnswerRequest = { req, value, approve -> vm.answerAgentRequest(req, value, approve) },
+                onRunCheck = vm::runGoalCheck,
+                onStopRetrying = vm::stopGoalRetrying,
+            )
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                TranscriptList(
+                    state = state,
+                    onLoadEarlier = vm::loadEarlier,
+                    onRetry = vm::retryLoad,
+                    onOpenThread = onOpenThread,
+                    onAttachmentClick = { inspectAttachment = it },
+                )
+            }
+
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                if (state.isRunning) {
+                    RunStatusBar(
+                        isExternal = state.isExternalRun,
+                        polling = state.pollMode == PollMode.FULL,
+                        since = state.runningSince,
+                        queuedCount = state.queuedCount,
+                        progressSummary = state.live.progressSummary.takeIf { state.live.isActive },
+                        stopBusy = "stop" in state.ephemeral.busyActions,
+                        canStop = state.activeRunId != null,
+                        onStop = vm::stopRun,
+                        onOpenQueue = { onOpenInspector(state.threadId) },
+                    )
+                }
+                val text = state.ephemeral.composerText
+                val suggestions = remember(text, state.data.commands) { vm.commandSuggestions(text) }
+                ThreadComposer(
+                    text = text,
+                    onTextChange = vm::updateComposer,
+                    attachments = state.ephemeral.attachments,
+                    onRemoveAttachment = vm::removeAttachment,
+                    onPickImage = { pickImage.launch("image/*") },
+                    onPickFile = { pickFile.launch("*/*") },
+                    sending = state.ephemeral.sending,
+                    isRunning = state.isRunning,
+                    modelLabel = state.modelLabel,
+                    effort = state.data.route?.effort,
+                    onOpenRoute = {
+                        vm.loadProviders()
+                        showRoute = true
+                    },
+                    suggestions = suggestions,
+                    onPickCommand = vm::pickCommand,
+                    onSend = vm::send,
+                    delivery = state.ephemeral.delivery,
+                )
+            }
+        }
+        SnackbarHost(
+            snackbar,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(bottom = 120.dp),
+        )
+    }
+
+    if (showRoute) {
+        val route = state.data.route
+        RoutePickerSheet(
+            providers = state.data.providers.ifEmpty { route?.providers.orEmpty() },
+            currentProvider = route?.provider,
+            currentModel = route?.model,
+            currentEffort = route?.effort,
+            busy = "route" in state.ephemeral.busyActions,
+            onApply = { p, m, e ->
+                vm.setRoute(p, m, e)
+                showRoute = false
+            },
+            onDismiss = { showRoute = false },
+        )
+    }
+    inspectAttachment?.let { AttachmentInfoDialog(it, onDismiss = { inspectAttachment = null }) }
+}
+
+// ------------------------------------------------------------------ top bar
+
+@Composable
+private fun ThreadTopBar(
+    state: ThreadUiState,
+    onBack: () -> Unit,
+    onOpenThread: (String) -> Unit,
+    onOpenInspector: (String) -> Unit,
+) {
+    val colors = ZloTheme.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceCanvas)
+            .statusBarsPadding()
+            .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textPrimary)
+        }
+        Column(Modifier.weight(1f)) {
+            state.parent?.let { parent ->
+                Text(
+                    "← Parent Thread",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.statusPinned,
+                    modifier = Modifier
+                        .padding(bottom = 3.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .border(0.5.dp, colors.statusPinned.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                        .clickable { onOpenThread(parent.threadId) }
+                        .semantics { contentDescription = "Open parent thread ${parent.title.orEmpty()}" }
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+            Text(
+                state.data.title ?: state.inboxRow?.displayTitle ?: "Thread",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val parts = listOfNotNull(state.profileName, state.modelLabel?.let(::shortModelLabel))
+                if (parts.isNotEmpty()) {
+                    Text(
+                        parts.joinToString(" · ") + " · ",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                val dot = when {
+                    state.pollMode == PollMode.FULL -> colors.statusWorking
+                    state.streamStatus == StreamStatus.LIVE -> colors.statusDone
+                    state.streamStatus == StreamStatus.CLOSED -> colors.textTertiary
+                    else -> colors.statusNeedsInput
+                }
+                Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+                Spacer(Modifier.width(4.dp))
+                Text(state.streamLabel, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary, maxLines = 1)
+            }
+        }
+        Box {
+            IconButton(onClick = { onOpenInspector(state.threadId) }) {
+                Icon(Icons.Outlined.AccountTree, "Inspector", tint = colors.textSecondary)
+            }
+            if (state.showInspectorBadge) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = 10.dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (state.data.tasks.any { it.status.isLive }) colors.statusWorking else colors.statusPinned),
+                )
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ transcript
+
+@Composable
+private fun TranscriptList(
+    state: ThreadUiState,
+    onLoadEarlier: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenThread: (String) -> Unit,
+    onAttachmentClick: (AttachmentView) -> Unit,
+) {
+    val colors = ZloTheme.colors
+    val items = remember(state.transcript) { state.transcript.distinctBy { it.id } }
+    val hasOlder = state.data.olderCursor != null
+
+    if (!state.data.loaded) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+        }
+        return
+    }
+    if (items.isEmpty() && state.data.loadError != null) {
+        ZloEmptyState(
+            title = "Couldn't load this thread",
+            subtitle = state.data.loadError,
+            actionLabel = "Retry",
+            onAction = onRetry,
+        )
+        return
+    }
+
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var follow by remember { mutableStateOf(true) }
+
+    // Pause auto-follow as soon as the user drags; resume once they settle at the bottom.
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.canScrollForward to listState.isScrollInProgress }
+            .collect { (canForward, scrolling) -> if (!canForward && !scrolling) follow = true }
+    }
+
+    val anchorIndex = items.size + if (hasOlder) 1 else 0
+    val last = items.lastOrNull()
+    val tailSignature = when (last) {
+        is TranscriptItem.AssistantMessage -> last.rawText.length
+        is TranscriptItem.WorkGroup -> last.toolActivities.size * 31 + last.commentaryTexts.size
+        else -> 0
+    }
+    LaunchedEffect(items.size, last?.id, tailSignature, state.gate != null) {
+        if (follow && items.isNotEmpty()) listState.scrollToItem(anchorIndex)
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (hasOlder) {
+            item(key = LOAD_EARLIER) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (state.data.loadingOlder) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    } else {
+                        TextButton(onClick = onLoadEarlier) { Text("Load earlier messages") }
+                    }
+                }
+            }
+        }
+        if (items.isEmpty()) {
+            item(key = "empty") {
+                Text(
+                    "No messages yet. Say hello below.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textTertiary,
+                    modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        }
+        items(items, key = { it.id }, contentType = { it::class.simpleName }) { item ->
+            TranscriptItemView(item, onOpenThread, onAttachmentClick)
+        }
+        item(key = BOTTOM_ANCHOR) { Spacer(Modifier.height(1.dp)) }
+    }
+
+    val showJump = !follow && listState.canScrollForward
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        AnimatedVisibility(showJump, enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut() + scaleOut(targetScale = 0.9f)) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = colors.surfaceElevated,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .padding(bottom = 12.dp)
+                    .border(0.5.dp, colors.hairline, RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable {
+                        follow = true
+                        scope.launch { listState.animateScrollToItem(anchorIndex) }
+                    },
+            ) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (state.isRunning) {
+                        PulsingDot(colors.statusWorking, size = 6.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text("Jump to latest", style = MaterialTheme.typography.labelLarge, color = colors.textPrimary)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Outlined.KeyboardArrowDown, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ attachments
+
+internal fun readAttachment(context: Context, uri: Uri, maxBytes: Long): Result<PendingAttachment> = runCatching {
+    val resolver = context.contentResolver
+    var name: String? = null
+    var size: Long = -1
+    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+            val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val si = c.getColumnIndex(OpenableColumns.SIZE)
+            if (ni >= 0 && !c.isNull(ni)) name = c.getString(ni)
+            if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
+        }
+    }
+    val limitMb = maxBytes / (1024 * 1024)
+    require(size < 0 || size <= maxBytes) { "${name ?: "That file"} is larger than $limitMb MB." }
+    val bytes = resolver.openInputStream(uri)?.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            require(total <= maxBytes) { "${name ?: "That file"} is larger than $limitMb MB." }
+            out.write(buf, 0, n)
+        }
+        out.toByteArray()
+    } ?: error("Couldn't open that file.")
+    val mime = resolver.getType(uri) ?: "application/octet-stream"
+    PendingAttachment(
+        id = UUID.randomUUID().toString(),
+        filename = name ?: uri.lastPathSegment ?: "attachment",
+        mimeType = mime,
+        sizeBytes = bytes.size.toLong(),
+        dataBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+        previewUri = uri.toString(),
+    )
+}
