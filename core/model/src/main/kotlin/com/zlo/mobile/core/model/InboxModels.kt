@@ -81,6 +81,8 @@ data class InboxRow(
     @SerialName("limit_reset_at") val limitResetAt: Long? = null,
     @SerialName("working_since") val workingSince: Long? = null,
     @SerialName("parent_thread_id") val parentThreadId: String? = null,
+    /** Set on a side chat: the thread it was opened beside. Absent from older servers. */
+    @SerialName("side_chat_of") val sideChatOf: String? = null,
     val automation: Boolean = false,
     @SerialName("title_pending") val titlePending: Boolean = false,
     val imported: String? = null,

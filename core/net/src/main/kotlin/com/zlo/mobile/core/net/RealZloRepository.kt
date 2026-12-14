@@ -91,6 +91,27 @@ class RealZloRepository(
 
     private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
 
+    /**
+     * Orders inbox snapshots. A read takes a ticket when it starts and a mutation when it
+     * answers, so a list that was fetched before a settle can never replace the settled one,
+     * and the on-disk cache can never replace anything the server sent.
+     */
+    private val inboxLock = Any()
+    private var inboxTickets = 0L
+    private var inboxApplied = 0L
+    private var serverAnswered = false
+
+    private fun nextInboxTicket(): Long = synchronized(inboxLock) { ++inboxTickets }
+
+    private fun applyServerInbox(ticket: Long, environmentId: String, inbox: InboxListResponse): Boolean =
+        synchronized(inboxLock) {
+            if (store.activeEnvironmentId.value != environmentId || ticket <= inboxApplied) return false
+            inboxApplied = ticket
+            serverAnswered = true
+            _inboxState.value = inbox
+            true
+        }
+
     init {
         scope.launch { loadCacheAndRefresh(store.activeEnvironmentId.value) }
         scope.launch {
@@ -114,7 +135,9 @@ class RealZloRepository(
             return
         }
         inboxCache.read(envId)?.let { cached ->
-            if (store.activeEnvironmentId.value == envId) _inboxState.value = cached
+            synchronized(inboxLock) {
+                if (!serverAnswered && store.activeEnvironmentId.value == envId) _inboxState.value = cached
+            }
         }
         _cachedInboxLoaded.value = true
         refreshInbox()
@@ -126,7 +149,11 @@ class RealZloRepository(
         inboxLane.stop()
         connection.invalidate()
         _cachedInboxLoaded.value = false
-        _inboxState.value = InboxListResponse()
+        synchronized(inboxLock) {
+            serverAnswered = false
+            inboxApplied = inboxTickets
+            _inboxState.value = InboxListResponse()
+        }
         _pendingAgentRequests.value = emptyList()
         loadCacheAndRefresh(envId)
     }
@@ -140,9 +167,9 @@ class RealZloRepository(
     }
 
     override suspend fun refreshInbox(): Result<InboxListResponse> = connection.call { r ->
+        val ticket = nextInboxTicket()
         val (raw, inbox) = api.inboxRaw(r.target)
-        if (store.activeEnvironmentId.value == r.environment.environmentId) {
-            _inboxState.value = inbox
+        if (applyServerInbox(ticket, r.environment.environmentId, inbox)) {
             inboxCache.writeRaw(r.environment.environmentId, raw)
         }
         inbox
@@ -153,10 +180,11 @@ class RealZloRepository(
             api.mutateInbox(r.target, threadId, action, until).also { applyInbox(r, it) }
         }
 
+    /** A list the server answered a change with: newer than every read still in flight. */
     private suspend fun applyInbox(r: ActiveConnection.Resolved, inbox: InboxListResponse) {
-        if (store.activeEnvironmentId.value != r.environment.environmentId) return
-        _inboxState.value = inbox
-        inboxCache.write(r.environment.environmentId, inbox)
+        if (applyServerInbox(nextInboxTicket(), r.environment.environmentId, inbox)) {
+            inboxCache.write(r.environment.environmentId, inbox)
+        }
     }
 
     override suspend fun listProfiles(): Result<ProfileListResponse> = connection.call { api.profiles(it.target) }

@@ -27,7 +27,7 @@ import java.nio.file.Files
 import java.util.Base64
 
 /** Reversible stand-in for the Keystore cipher (the real one needs a device). */
-private class FakeCipher : TokenCipher {
+internal class FakeCipher : TokenCipher {
     override fun encrypt(plaintext: String, associatedData: String) =
         Base64.getEncoder().encodeToString("$associatedData|${plaintext.reversed()}".toByteArray())
 
