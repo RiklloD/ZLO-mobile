@@ -38,16 +38,6 @@ private fun thinkingLabel(level: String?) = when (level) {
     else -> level.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }
 
-private fun modelName(id: String): String {
-    if (!id.startsWith("claude-") && !id.startsWith("gpt-") && !id.startsWith("gemini-")) return id
-    val name = if (id.startsWith("claude-")) {
-        id.removePrefix("claude-").replace(Regex("([a-z]+)-(\\d+)-(\\d+)$"), "$1-$2.$3")
-    } else id
-    return name.split('-').joinToString(" ") {
-        if (it == "gpt") "GPT" else it.replaceFirstChar { ch -> ch.uppercase() }
-    }
-}
-
 @Composable
 fun ModelPill(
     providerId: String?,
@@ -66,7 +56,7 @@ fun ModelPill(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (providerId != null) ProviderMark(providerId, Modifier.semantics { contentDescription = providerId }, 17.dp)
-            Text(model?.let(::modelName) ?: providerId ?: "Profile default", Modifier.weight(1f, fill = false),
+            Text(model?.let(::shortModelLabel) ?: providerId ?: "Profile default", Modifier.weight(1f, fill = false),
                 style = MaterialTheme.typography.labelLarge, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("· ${thinkingLabel(effort)}", color = c.textSecondary, style = MaterialTheme.typography.labelLarge,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -121,7 +111,7 @@ fun ModelPickerSheet(
                 providers.mapNotNull { provider ->
                     val matches = provider.models.ifEmpty { listOf<String?>(null) }.filter {
                         provider.name.contains(query, true) || provider.provider.contains(query, true) ||
-                            (it != null && (it.contains(query, true) || modelName(it).contains(query, true)))
+                            (it != null && (it.contains(query, true) || shortModelLabel(it).contains(query, true)))
                     }
                     if (matches.isEmpty()) null else provider to matches
                 }
@@ -164,7 +154,7 @@ fun ModelPickerSheet(
                             }.heightIn(min = 48.dp).padding(start = Space.xxl, end = Space.md, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(model?.let(::modelName) ?: "Provider default", Modifier.weight(1f),
+                            Text(model?.let(::shortModelLabel) ?: "Provider default", Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (selected) Icon(Icons.Outlined.Check, null, Modifier.size(20.dp))
                         }

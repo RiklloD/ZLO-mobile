@@ -170,13 +170,17 @@ fun ZloEmptyState(
     }
 }
 
+/** A model id as people read it: `claude-opus-5-5` → "Opus 5.5", `gpt-6.3-astra` → "GPT 6.3 Astra". */
 fun shortModelLabel(raw: String): String {
-    val cleaned = raw.trim()
-    return when {
-        cleaned.startsWith("claude-") -> cleaned.removePrefix("claude-").replace("-", " ")
-        cleaned.startsWith("gemini-") -> cleaned.removePrefix("gemini-").replace("-", " ")
-        cleaned.startsWith("gpt-") -> cleaned.uppercase().replace("-", " ")
-        else -> cleaned
+    val id = raw.trim()
+    if (!id.startsWith("claude-") && !id.startsWith("gpt-") && !id.startsWith("gemini-")) return id
+    val name = if (id.startsWith("claude-")) {
+        id.removePrefix("claude-").replace(Regex("([a-z]+)-(\\d+)-(\\d+)$"), "$1-$2.$3")
+    } else {
+        id
+    }
+    return name.split('-').joinToString(" ") {
+        if (it == "gpt") "GPT" else it.replaceFirstChar { ch -> ch.uppercase() }
     }
 }
 

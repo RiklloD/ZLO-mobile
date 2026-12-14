@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.inspector
 
+import com.zlo.mobile.core.ui.components.shortModelLabel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -357,7 +358,7 @@ private fun TaskRow(task: TaskView, depth: Int, onOpenThread: (String) -> Unit, 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(6.dp).background(statusColor, CircleShape))
                 val label = if (task.cancelRequested && task.status.isLive) "Cancelling…" else task.status.label
-                Text(listOfNotNull(label, task.model?.takeIf(String::isNotBlank)?.let(::modelName), duration).joinToString(" · "),
+                Text(listOfNotNull(label, task.model?.takeIf(String::isNotBlank)?.let(::shortModelLabel), duration).joinToString(" · "),
                     color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             val progress = task.progress
@@ -375,16 +376,6 @@ private fun TaskRow(task: TaskView, depth: Int, onOpenThread: (String) -> Unit, 
         } else if (child != null) {
             Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open thread", Modifier.size(18.dp), tint = colors.textSecondary)
         }
-    }
-}
-
-private fun modelName(id: String): String {
-    if (!id.startsWith("claude-") && !id.startsWith("gpt-") && !id.startsWith("gemini-")) return id
-    val name = if (id.startsWith("claude-")) {
-        id.removePrefix("claude-").replace(Regex("([a-z]+)-(\\d+)-(\\d+)$"), "$1-$2.$3")
-    } else id
-    return name.split('-').joinToString(" ") {
-        if (it == "gpt") "GPT" else it.replaceFirstChar { ch -> ch.uppercase() }
     }
 }
 
