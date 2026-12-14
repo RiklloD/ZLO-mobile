@@ -110,19 +110,12 @@ class PairingLinkParserTest {
     }
 
     @Test
-    fun shortNameWithKnownTailnetSuffixAndPortOverride() {
+    fun shortNameWithKnownTailnetSuffix() {
         val parsed = PairingLinkParser.parse("studio-mac", knownTailnetSuffix = "tailabc123.ts.net")
         assertEquals(
             PairingInput.Target("https://studio-mac.tailabc123.ts.net", hasExplicitPort = false),
             parsed,
         )
-        val withPort = PairingLinkParser.withPortOverride(parsed as PairingInput.Target, "8443")
-        assertEquals(
-            PairingInput.Target("https://studio-mac.tailabc123.ts.net:8443", hasExplicitPort = true),
-            withPort,
-        )
-        assertEquals("8443", PairingLinkParser.displayPort(withPort.origin))
-        assertEquals("443", PairingLinkParser.displayPort("https://studio-mac.tailabc123.ts.net"))
         assertEquals(
             "tailabc123.ts.net",
             PairingLinkParser.extractTailnetSuffix(listOf("https://studio-mac.tailabc123.ts.net:8443")),

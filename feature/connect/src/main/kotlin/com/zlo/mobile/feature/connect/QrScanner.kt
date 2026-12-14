@@ -121,7 +121,7 @@ internal fun QrScannerPanel(
                     }
                 }
                 denied -> Text(
-                    "Camera access is off. Allow it in Settings, or paste the pairing link instead.",
+                    "Camera access is off. Allow it in Settings, or enter the address instead.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,
@@ -136,12 +136,12 @@ internal fun QrScannerPanel(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                "Point at the QR code in ZLO → Settings → Computers",
+                "Point at the QR code in ZLO → Settings → Computers.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
                 textAlign = TextAlign.Center,
             )
-            TextButton(onClick = onCancel) { Text("Cancel scan") }
+            TextButton(onClick = onCancel) { Text("Cancel") }
         }
     }
 }

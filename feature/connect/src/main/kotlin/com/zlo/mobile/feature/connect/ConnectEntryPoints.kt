@@ -4,8 +4,8 @@ import androidx.compose.runtime.Composable
 import com.zlo.mobile.core.model.AppContainer
 
 /**
- * Onboarding / add-host flow: address (typed, scanned, pasted or Local dev) → descriptor
- * probe → One-Click Tailscale Pair, pairing code, or legacy token → saved & connected.
+ * First run and "add a computer": scan the computer's QR or type its Tailscale address; the
+ * app finds it, pairs (Tailscale login, else a pairing code) and connects.
  */
 @Composable
 fun ConnectScreen(
@@ -34,13 +34,12 @@ fun DevicesScreen(
 ) = DevicesScreenImpl(container, onBack)
 
 /**
- * The Computers section: scan a computer's QR, watch the connection through, and switch or
- * edit the paired computers.
+ * The Computers section: pair a computer in place (scan or address) and switch or edit the
+ * paired computers.
  */
 @Composable
 fun ComputersScreen(
     container: AppContainer,
-    onEnterAddress: () -> Unit,
     onManageDevices: () -> Unit,
     onOpenInbox: () -> Unit,
-) = ComputersScreenImpl(container, onEnterAddress, onManageDevices, onOpenInbox)
+) = ComputersScreenImpl(container, onManageDevices, onOpenInbox)

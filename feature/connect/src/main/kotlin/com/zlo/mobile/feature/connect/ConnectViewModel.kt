@@ -19,39 +19,29 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** A friendly, actionable error card. */
+/** What went wrong, in one short sentence the person can act on. */
 data class ConnectErrorUi(
     val title: String,
     val message: String,
-    val hint: String? = null,
     /** Set when plain HTTP to this host was blocked and the person may explicitly allow it. */
     val insecureHost: String? = null,
 )
 
 enum class ConnectBusy { PROBING, PAIRING_TAILNET, PAIRING_CODE, PAIRING_TOKEN, SAVING }
 
-data class ClipboardCandidate(
-    val raw: String,
-    val displayHost: String,
-    val hasCode: Boolean,
-)
-
 data class ConnectUiState(
     val address: String = "",
-    /** Empty string = Auto multi-port probe; otherwise explicit port digits (e.g. "8443"). */
-    val portOverride: String = "",
-    val customPortExpanded: Boolean = false,
     val origin: String? = null,
     val descriptor: EnvironmentDescriptor? = null,
     val code: String = "",
+    /** From a legacy `#token=` link; never typed, so it has no UI of its own. */
     val legacyToken: String = "",
-    val showAdvanced: Boolean = false,
     val busy: ConnectBusy? = null,
     val error: ConnectErrorUi? = null,
     val scannerOpen: Boolean = false,
     val connectedLabel: String? = null,
     val knownTailnetSuffix: String? = null,
-    val clipboardCandidate: ClipboardCandidate? = null,
+    /** A deep link from outside the app: pairing waits for one Confirm tap. */
     val fromExternalDeepLink: Boolean = false,
 ) {
     val supportsTailnet: Boolean get() = descriptor?.pairing?.contains(PairingMethod.TAILNET_IDENTITY) == true
@@ -59,6 +49,11 @@ data class ConnectUiState(
         get() = descriptor?.let { it.pairing.isEmpty() || PairingMethod.ONE_TIME_CODE in it.pairing } == true
 }
 
+/**
+ * Scan, typed address or deep link → find the computer (every likely port) → pair by itself:
+ * the code or token that came with the link, else the Tailscale login when the computer
+ * offers it, else ask for a pairing code. A deep link always waits for [confirmPairing].
+ */
 class ConnectViewModel(
     private val pairing: PairingService,
     private val connections: ConnectionStore,
@@ -76,82 +71,38 @@ class ConnectViewModel(
     private var job: Job? = null
     private var consumedDeepLink: String? = null
 
-    /** Code / token waiting for the probe to finish (from an in-app QR scan or pasted link). */
+    /** Code / token waiting for discovery to finish (from an in-app scan, paste or typed link). */
     private var pendingCode: String? = null
     private var pendingToken: String? = null
+
+    /** The last origin looked up, so Try again and Allow repeat it exactly. */
+    private var lastProbe: Pair<String, Boolean>? = null
+    private var lastPairing: ConnectBusy? = null
 
     fun onAddressChange(value: String) {
         _state.update { it.copy(address = value, error = null) }
     }
 
-    fun onPortPresetSelected(port: String) {
-        _state.update { it.copy(portOverride = port, customPortExpanded = false, error = null) }
-    }
-
-    fun onCustomPortToggle() {
-        _state.update { it.copy(customPortExpanded = !it.customPortExpanded, error = null) }
-    }
-
-    fun onCustomPortChange(raw: String) {
-        val digits = raw.filter(Char::isDigit).take(5)
-        _state.update { it.copy(portOverride = digits, error = null) }
-    }
-
-    fun appendTailnetSuffix() {
-        val suffix = _state.value.knownTailnetSuffix ?: return
-        val current = _state.value.address.trim()
-        if (current.isEmpty() || current.contains('.')) return
-        _state.update { it.copy(address = "$current.$suffix", error = null) }
-    }
-
-    fun inspectClipboard(raw: String?) {
-        if (raw.isNullOrBlank()) {
-            _state.update { it.copy(clipboardCandidate = null) }
-            return
-        }
-        val parsed = PairingLinkParser.parse(raw, _state.value.knownTailnetSuffix)
-        val candidate = when (parsed) {
-            is PairingInput.Target -> if (parsed.code != null || parsed.legacyToken != null || parsed.origin.contains(".ts.net")) {
-                val hostPort = parsed.origin.removePrefix("https://").removePrefix("http://")
-                ClipboardCandidate(raw = raw, displayHost = hostPort, hasCode = parsed.code != null)
-            } else {
-                null
-            }
-            else -> null
-        }
-        _state.update { it.copy(clipboardCandidate = candidate) }
-    }
-
+    /** Typing a code: pairs as soon as all 12 characters are in. */
     fun onCodeChange(value: String) {
+        val before = _state.value
         val formatted = PairingLinkParser.formatCodeInput(value)
         _state.update { it.copy(code = formatted, error = null) }
+        val complete = PairingLinkParser.isCompleteCode(formatted)
+        if (complete && !PairingLinkParser.isCompleteCode(before.code) && before.descriptor != null && before.busy == null) {
+            pairWithCode()
+        }
     }
 
-    fun onLegacyTokenChange(value: String) = _state.update { it.copy(legacyToken = value, error = null) }
-
-    fun toggleAdvanced() = _state.update { it.copy(showAdvanced = !it.showAdvanced) }
-
     fun openScanner(open: Boolean) = _state.update { it.copy(scannerOpen = open, error = null) }
-
-    fun dismissError() = _state.update { it.copy(error = null) }
 
     fun reset() {
         job?.cancel()
         pendingCode = null
         pendingToken = null
-        _state.update {
-            ConnectUiState(
-                address = it.address,
-                portOverride = it.portOverride,
-                knownTailnetSuffix = it.knownTailnetSuffix,
-                clipboardCandidate = it.clipboardCandidate,
-            )
-        }
-    }
-
-    fun quickPickLocalDev() {
-        _state.update { it.copy(address = LOCAL_DEV_ADDRESS, portOverride = "", customPortExpanded = false) }
-        submitAddress()
+        lastProbe = null
+        lastPairing = null
+        _state.update { ConnectUiState(address = it.address, knownTailnetSuffix = it.knownTailnetSuffix) }
     }
 
     fun handleDeepLink(raw: String?) {
@@ -162,9 +113,10 @@ class ConnectViewModel(
         handleExternalInput(raw, autoPair = false, isDeepLink = true)
     }
 
-    /** A scanned QR, pasted clipboard text or deep link. */
+    /** A scanned QR, pasted text or deep link. */
     fun handleExternalInput(raw: String, autoPair: Boolean = true, isDeepLink: Boolean = false) {
         _state.update { it.copy(scannerOpen = false) }
+        lastProbe = null
         when (val parsed = PairingLinkParser.parse(raw, _state.value.knownTailnetSuffix)) {
             is PairingInput.Target -> {
                 pendingCode = if (autoPair) parsed.code else null
@@ -172,11 +124,8 @@ class ConnectViewModel(
                 _state.update {
                     it.copy(
                         address = parsed.origin,
-                        portOverride = "",
-                        customPortExpanded = false,
                         code = parsed.code ?: it.code,
                         legacyToken = parsed.legacyToken ?: it.legacyToken,
-                        showAdvanced = it.showAdvanced || parsed.legacyToken != null,
                         fromExternalDeepLink = isDeepLink,
                         error = null,
                     )
@@ -188,51 +137,81 @@ class ConnectViewModel(
                 if (autoPair && _state.value.descriptor != null) pairWithCode()
             }
             is PairingInput.Invalid -> _state.update {
-                it.copy(error = ConnectErrorUi("That link didn't work", parsed.reason))
+                it.copy(error = ConnectErrorUi("That QR code isn't from ZLO", "Scan the one in ZLO → Settings → Computers."))
             }
         }
     }
 
+    /** The address field: anything from a full pairing link to a bare machine name or Tailscale IP. */
     fun submitAddress() {
         val current = _state.value
-        when (val rawParsed = PairingLinkParser.parse(current.address, current.knownTailnetSuffix)) {
+        lastProbe = null
+        when (val parsed = PairingLinkParser.parse(current.address, current.knownTailnetSuffix)) {
             is PairingInput.Target -> {
-                val parsed = if (current.portOverride.isNotBlank() && !rawParsed.hasExplicitPort) {
-                    PairingLinkParser.withPortOverride(rawParsed, current.portOverride)
-                } else {
-                    rawParsed
-                }
-                pendingCode = parsed.code
+                pendingCode = parsed.code ?: current.code.takeIf(PairingLinkParser::isCompleteCode)
                 pendingToken = parsed.legacyToken
-                if (parsed.code != null) _state.update { it.copy(code = parsed.code) }
-                if (parsed.legacyToken != null) _state.update { it.copy(legacyToken = parsed.legacyToken, showAdvanced = true) }
-                _state.update { it.copy(fromExternalDeepLink = false) }
+                _state.update {
+                    it.copy(
+                        code = parsed.code ?: it.code,
+                        legacyToken = parsed.legacyToken ?: it.legacyToken,
+                        fromExternalDeepLink = false,
+                    )
+                }
                 probe(parsed.origin, hasExplicitPort = parsed.hasExplicitPort)
             }
             is PairingInput.BareCode -> _state.update {
                 it.copy(
-                    code = rawParsed.code,
-                    error = ConnectErrorUi(
-                        "Which computer?",
-                        "That's a pairing code. First enter the computer's Tailscale name (or scan its QR code), then pair.",
-                    ),
+                    address = "",
+                    code = parsed.code,
+                    error = ConnectErrorUi("That's a pairing code", "Enter the computer's Tailscale address first."),
                 )
             }
-            is PairingInput.Invalid -> _state.update { it.copy(error = ConnectErrorUi("Check the address", rawParsed.reason)) }
+            is PairingInput.Invalid -> _state.update {
+                it.copy(error = ConnectErrorUi("Check the address", parsed.reason))
+            }
+        }
+    }
+
+    /** The one tap a deep link needs after the person has seen which computer it is. */
+    fun confirmPairing() {
+        val s = _state.value
+        if (s.descriptor == null || s.busy != null) return
+        _state.update { it.copy(fromExternalDeepLink = false) }
+        when {
+            PairingLinkParser.isCompleteCode(s.code) -> pairWithCode()
+            s.legacyToken.isNotBlank() -> pairWithLegacyToken()
+            s.supportsTailnet -> pairByTailnet()
+        }
+    }
+
+    /** Repeats whatever failed: the lookup, or the last pairing attempt; else back to the code. */
+    fun retry() {
+        val s = _state.value
+        _state.update { it.copy(error = null) }
+        val probe = lastProbe
+        when {
+            s.descriptor == null && probe != null -> probe(probe.first, probe.second)
+            s.descriptor == null -> Unit
+            lastPairing == ConnectBusy.PAIRING_TAILNET -> pairByTailnet()
+            lastPairing == ConnectBusy.PAIRING_TOKEN -> pairWithLegacyToken()
         }
     }
 
     /** The person explicitly allowed plain HTTP to [host] (shown with a warning). */
     fun allowInsecureHost(host: String) {
         (pairing as? InsecureHostConfirmation)?.allowInsecureHostForPairing(host)
-        val parsed = PairingLinkParser.parse(_state.value.address, _state.value.knownTailnetSuffix) as? PairingInput.Target
-        val origin = _state.value.origin ?: parsed?.origin
         _state.update { it.copy(error = null) }
-        if (origin != null) probe(origin, hasExplicitPort = parsed?.hasExplicitPort ?: true)
+        val probe = lastProbe ?: return
+        if (_state.value.descriptor == null) {
+            probe(probe.first, probe.second)
+        } else {
+            retry()
+        }
     }
 
     private fun probe(origin: String, hasExplicitPort: Boolean) {
         job?.cancel()
+        lastProbe = origin to hasExplicitPort
         _state.update { it.copy(origin = origin, descriptor = null, busy = ConnectBusy.PROBING, error = null) }
         job = viewModelScope.launch {
             val smart = pairing as? SmartPairingCapable
@@ -254,12 +233,16 @@ class ConnectViewModel(
                     val token = pendingToken
                     pendingCode = null
                     pendingToken = null
+                    val s = _state.value
                     when {
                         code != null -> pairWithCode()
                         token != null -> pairWithLegacyToken()
+                        s.fromExternalDeepLink -> Unit // waits for confirmPairing()
+                        s.supportsTailnet -> pairByTailnet()
+                        else -> Unit // asks for a pairing code
                     }
                 }
-                .onFailure { e -> fail(e, origin) }
+                .onFailure { e -> fail(notFoundAsNoZlo(e, origin), origin) }
         }
     }
 
@@ -268,24 +251,22 @@ class ConnectViewModel(
     fun pairWithCode() {
         val code = _state.value.code
         if (!PairingLinkParser.isCompleteCode(code)) {
-            _state.update { it.copy(error = ConnectErrorUi("Code incomplete", "A pairing code has 12 letters and digits, like 7KQ2-M9XD-4TRA.")) }
+            _state.update { it.copy(error = ConnectErrorUi("Code incomplete", "A pairing code has 12 letters and digits.")) }
             return
         }
         runPairing(ConnectBusy.PAIRING_CODE) { origin -> pairing.pairWithCode(origin, code, client) }
     }
 
-    fun pairWithLegacyToken() {
+    private fun pairWithLegacyToken() {
         val token = _state.value.legacyToken.trim()
-        if (token.isEmpty()) {
-            _state.update { it.copy(error = ConnectErrorUi("Token missing", "Paste the master token from the legacy #token= link.")) }
-            return
-        }
+        if (token.isEmpty()) return
         runPairing(ConnectBusy.PAIRING_TOKEN) { origin -> pairing.pairWithLegacyToken(origin, token) }
     }
 
     private fun runPairing(busy: ConnectBusy, block: suspend (String) -> Result<Pair<SavedEnvironment, String>>) {
         val origin = _state.value.origin ?: return
         job?.cancel()
+        lastPairing = busy
         _state.update { it.copy(busy = busy, error = null) }
         job = viewModelScope.launch {
             block(origin)
@@ -295,7 +276,16 @@ class ConnectViewModel(
                         .onSuccess { _state.update { it.copy(busy = null, connectedLabel = env.label) } }
                         .onFailure { e -> fail(e, origin) }
                 }
-                .onFailure { e -> fail(e, origin) }
+                .onFailure { e ->
+                    val declined = e is ZloError.Refused || e is ZloError.Unauthorized
+                    if (busy == ConnectBusy.PAIRING_TAILNET && declined && _state.value.supportsCode) {
+                        // One-click was refused for this phone: ask for a code instead.
+                        lastPairing = null
+                        _state.update { it.copy(busy = null) }
+                    } else {
+                        fail(e, origin)
+                    }
+                }
         }
     }
 
@@ -304,46 +294,44 @@ class ConnectViewModel(
     }
 
     companion object {
-        const val LOCAL_DEV_ADDRESS = "127.0.0.1:3000"
+        /** Discovery found nothing that speaks ZLO: say what to turn on, not which ports were tried. */
+        private fun notFoundAsNoZlo(e: Throwable, origin: String): Throwable =
+            if (e is ZloError.UnsupportedFeature || e is ZloError.NotFound || e is ZloError.Decode) {
+                ZloError.Unreachable(TransportRules.hostOf(origin))
+            } else {
+                e
+            }
 
         fun errorUi(e: Throwable, origin: String?): ConnectErrorUi {
             val host = origin?.let(TransportRules::hostOf) ?: "the computer"
             return when (e) {
                 is ZloError.Unreachable -> ConnectErrorUi(
                     "Can't reach $host",
-                    "Check that it is awake, ZLO is running, and both devices are on your tailnet.",
-                    hint = if (TransportRules.isLoopbackOrEmulator(host)) {
-                        "For local dev over USB run: adb reverse tcp:3000 tcp:3000"
-                    } else {
-                        "On the computer, run \"zlo remote enable\" to expose ZLO to your tailnet."
-                    },
+                    "Check that it's awake with ZLO open, and that Tailscale access is on in ZLO → Settings → Computers.",
                 )
                 is ZloError.CleartextBlocked -> ConnectErrorUi(
-                    "Insecure connection blocked",
-                    "Plain HTTP to ${e.host} could expose your device token. Use the computer's Tailscale HTTPS name instead.",
-                    hint = "Only allow this for a computer on a network you trust.",
+                    "Allow an unencrypted connection?",
+                    "${e.host} doesn't use HTTPS. Only allow this on a network you trust.",
                     insecureHost = e.host,
                 )
                 is ZloError.Refused -> when (e.code) {
-                    "invalid_code" -> ConnectErrorUi("Code didn't work", e.message, hint = "Run \"zlo pair\" on your computer for a fresh code.")
-                    "not_owner" -> ConnectErrorUi("Not your computer", e.message)
-                    "tailnet_pairing_disabled" -> ConnectErrorUi("One-click pairing is off", e.message)
+                    "invalid_code" -> ConnectErrorUi("That code didn't work", "Get a fresh code in ZLO → Settings → Computers.")
+                    "not_owner" -> ConnectErrorUi("Not your computer", "Sign in to Tailscale as the computer's owner, or use a pairing code.")
+                    "tailnet_pairing_disabled" -> ConnectErrorUi("One-click pairing is off", "Use a pairing code from ZLO → Settings → Computers.")
                     else -> ConnectErrorUi("Pairing refused", e.message)
                 }
                 is ZloError.ScopeRequired -> ConnectErrorUi(
                     "Missing permission",
-                    e.message,
-                    hint = "Make a new code with \"zlo pair\" (full scopes) and pair again.",
+                    "Make a new code in ZLO → Settings → Computers and pair again.",
                 )
                 is ZloError.ProtocolMismatch -> ConnectErrorUi(
-                    "Version mismatch",
-                    e.message,
-                    hint = if (e.found > e.expected) "Update ZLO Mobile." else "Update ZLO on the computer.",
+                    "Update needed",
+                    if (e.found > e.expected) "Update ZLO Mobile, then try again." else "Update ZLO on the computer, then try again.",
                 )
                 is ZloError.DifferentMachine -> ConnectErrorUi("Different computer", e.message)
-                is ZloError.RateLimited -> ConnectErrorUi("Too many tries", e.message)
+                is ZloError.RateLimited -> ConnectErrorUi("Too many tries", "Wait a minute, then try again.")
                 is ZloError.Unauthorized -> ConnectErrorUi("Not accepted", e.message)
-                is ZloError.UnsupportedFeature -> ConnectErrorUi("Not a ZLO server", e.message)
+                is ZloError.UnsupportedFeature -> ConnectErrorUi("Not available", e.message)
                 is ZloError -> ConnectErrorUi("Something went wrong", e.message)
                 else -> ConnectErrorUi("Something went wrong", e.message ?: e.javaClass.simpleName)
             }

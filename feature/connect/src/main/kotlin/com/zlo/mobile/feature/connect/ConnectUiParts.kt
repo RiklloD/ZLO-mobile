@@ -101,7 +101,6 @@ internal fun ErrorCard(
                 Text(error.title, style = MaterialTheme.typography.titleSmall, color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
             }
             Text(error.message, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
-            error.hint?.let { MonoText(it, color = colors.textTertiary) }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                 val host = error.insecureHost
                 if (host != null && onAllowInsecure != null) {

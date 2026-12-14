@@ -81,18 +81,6 @@ object PairingLinkParser {
         return fromUrl("$scheme://$input")
     }
 
-    /** Applies an explicit [portOverride] (digits, e.g. `"8443"`) to a parsed [Target] if present. */
-    fun withPortOverride(target: PairingInput.Target, portOverride: String): PairingInput.Target {
-        val port = portOverride.trim().toIntOrNull()
-        if (port == null || port !in 1..65535) return target
-        val scheme = target.origin.substringBefore("://")
-        val host = TransportRules.hostOf(target.origin)
-        val formattedHost = if (host.contains(':')) "[$host]" else host
-        val isDefault = (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
-        val newOrigin = if (isDefault) "$scheme://$formattedHost" else "$scheme://$formattedHost:$port"
-        return target.copy(origin = newOrigin, hasExplicitPort = true)
-    }
-
     /** Extracts a `.tailxxxx.ts.net` suffix from existing saved URLs, if any. */
     fun extractTailnetSuffix(urls: Iterable<String>): String? {
         for (url in urls) {
@@ -103,14 +91,6 @@ object PairingLinkParser {
             }
         }
         return null
-    }
-
-    /** Extracts the explicit port text (e.g. `"8443"`) from a URL if non-default, else null. */
-    fun displayPort(origin: String): String {
-        val authority = origin.substringAfter("://", origin).substringBefore('/')
-        val afterBracket = if (authority.startsWith("[")) authority.substringAfter("]", "") else authority
-        val port = afterBracket.substringAfter(':', "").takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
-        return port ?: if (origin.startsWith("https://")) "443" else "80"
     }
 
     /** Typing helper: keeps Crockford characters, uppercases, inserts dashes → `XXXX-XXXX-XXXX`. */

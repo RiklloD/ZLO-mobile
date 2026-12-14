@@ -272,11 +272,6 @@ fun ZloAppRoot(
                 composable(Routes.COMPUTERS) {
                     ComputersScreen(
                         container = container,
-                        onEnterAddress = {
-                            connectDeepLink = null
-                            connectStartScanner = false
-                            navController.navigate(Routes.CONNECT)
-                        },
                         onManageDevices = { navController.navigate(Routes.DEVICES) },
                         onOpenInbox = {
                             navController.navigate(Routes.INBOX) {
