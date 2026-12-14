@@ -72,7 +72,7 @@ class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, Connection
     private val sampleRows = listOf(
         InboxRow(
             threadId = "th-main-build",
-            title = "Build Android ZLO Mobile companion app",
+            title = "Build the ZLO Android app",
             profileId = "zlo-mobile",
             state = InboxState.WORKING,
             status = InboxStatus.WORKING,
@@ -86,7 +86,7 @@ class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, Connection
         ),
         InboxRow(
             threadId = "th-child-net",
-            title = "Worker A: OkHttp SSE lane & Tailscale pairing",
+            title = "Verify Tailscale pairing",
             profileId = "zlo-mobile",
             state = InboxState.WORKING,
             status = InboxStatus.NEEDS_INPUT,
@@ -98,7 +98,7 @@ class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, Connection
         ),
         InboxRow(
             threadId = "th-child-inbox",
-            title = "Worker B: Focus Inbox & Profiles UI",
+            title = "Organize the inbox and profiles",
             profileId = "zlo-mobile",
             state = InboxState.WORKING,
             status = InboxStatus.WORKING,
@@ -128,7 +128,7 @@ class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, Connection
         ),
         InboxRow(
             threadId = "th-failed-ci",
-            title = "Investigate flaky SSE integration test",
+            title = "Investigate intermittent disconnects",
             profileId = "ironclaw-builder",
             state = InboxState.INBOX,
             status = InboxStatus.FAILED,
@@ -166,7 +166,7 @@ class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, Connection
                 kind = "secret",
                 threadId = "th-child-net",
                 title = "Tailscale Auth Key",
-                prompt = "Provide an ephemeral auth key to verify remote pairing.",
+                prompt = "Add a temporary key to test the connection.",
                 label = "TAILSCALE_AUTH_KEY",
                 status = "pending",
             ),
@@ -181,6 +181,14 @@ class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, Connection
     override val preferences: StateFlow<MonitorPreferences> = _monitorPrefs.asStateFlow()
 
     private val messagesByThread = mutableMapOf(
+        "th-pinned-release" to mutableListOf(
+            TimelineMessage("release", 1, MessageKind.ASSISTANT, MessageStatus.FINALIZED,
+                content = "The checklist is ready for review."),
+        ),
+        "th-thesis-draft" to mutableListOf(
+            TimelineMessage("draft", 1, MessageKind.ASSISTANT, MessageStatus.FINALIZED,
+                content = "I grouped the studies by research method."),
+        ),
         "th-child-inbox" to mutableListOf(
             TimelineMessage("review", 1, MessageKind.USER, MessageStatus.FINALIZED,
                 content = "Run the inbox regression tests before merging."),
@@ -575,7 +583,7 @@ class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, Connection
             tasks = if (threadId != "th-main-build") emptyList() else listOf(
                 TaskView(
                     taskId = "task-net",
-                    title = "Worker A: OkHttp SSE lane & Tailscale pairing",
+                    title = "Verify Tailscale pairing",
                     status = TaskStatus.RUNNING,
                     runtime = "claude-cli",
                     provider = "claude-cli",
@@ -588,14 +596,14 @@ class FakeZloRepository(emptyInbox: Boolean = false) : ZloRepository, Connection
                     parentRunId = "run-1",
                     progress = TaskProgress(
                         lastTool = "Edit(ZloSseClient.kt)",
-                        latestOutput = "Implementing 204-superseded handling and 60s watchdog",
+                        latestOutput = "Checking how the app reconnects after sleep",
                         running = true,
                         toolCount = 14,
                     ),
                 ),
                 TaskView(
                     taskId = "task-inbox",
-                    title = "Worker B: Focus Inbox & Profiles UI",
+                    title = "Organize the inbox and profiles",
                     status = TaskStatus.RUNNING,
                     runtime = "claude-cli-2",
                     provider = "claude-cli-2",

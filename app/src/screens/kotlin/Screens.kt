@@ -72,6 +72,68 @@ class Screens {
 
     private fun tab(label: String) = compose.onNodeWithText(label).performClick()
 
+    @Test fun inboxLoading() = inboxVariant("loading")
+    @Test fun inboxError() = inboxVariant("error")
+    @Test fun inboxLong() = inboxVariant("long")
+
+    private fun inboxVariant(mode: String) {
+        val app = inboxFixture(mode, container)
+        scene("inbox-$mode") { ZloAppRoot(app, null) {} }
+    }
+
+    @Test fun inboxActions() = scene("inbox-actions", interact = {
+        compose.onNodeWithContentDescription("Actions for ZLO v1.3 release checklist & migration notes").performClick()
+        settle()
+        compose.onNodeWithText("Unpin").assertExists()
+    }) { ZloAppRoot(container, null) {} }
+
+    @Test fun inboxUndo() = scene("inbox-undo", interact = {
+        val title = "ZLO v1.3 release checklist & migration notes"
+        compose.onNodeWithText(title).performScrollTo().performTouchInput { swipeLeft() }
+        settle()
+        compose.onNodeWithText(title).assertDoesNotExist()
+        tab("Undo")
+        settle()
+        compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Pinned").assertIsDisplayed()
+    }) { ZloAppRoot(container, null) {} }
+
+    @Test fun inboxFilter() = scene("inbox-filter", interact = {
+        compose.onNodeWithText("All profiles").performScrollTo().performClick()
+        settle()
+        compose.onNode(hasText("Thesis") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        settle()
+        compose.onNodeWithText("Needs you").assertExists()
+        compose.onNodeWithText("Running").assertExists()
+    }) { ZloAppRoot(container, null) {} }
+
+    @Test fun searchEmpty() = scene("search-empty", interact = {
+        compose.onNode(hasSetTextAction()).performTextInput("nonexistent")
+    }) { SearchArchiveScreen(container, {}, {}) }
+
+    @Test fun profileEmpty() = scene("profile-empty", interact = {
+        tab("Pinned")
+    }) { ProfileDetailScreen(container, "zlo-mobile", {}, {}, {}) }
+
+    @Test fun draftOptions() = scene("new-thread-options", interact = {
+        compose.onNode(hasSetTextAction()).performTextInput("Review the release checklist and flag anything still open.")
+        compose.onNodeWithContentDescription("Thread options").performClick()
+        settle()
+        tab("Goal")
+        settle()
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+    }) {
+        ZloAppRoot(container, null) {}
+        NewThreadBottomSheet(container, "zlo-mobile", {}, {})
+    }
+
+    @Test fun draftProfiles() = scene("new-thread-profiles", interact = {
+        compose.onNodeWithContentDescription("Choose profile").performClick()
+    }) {
+        ZloAppRoot(container, null) {}
+        NewThreadBottomSheet(container, "zlo-mobile", {}, {})
+    }
+
     @Test fun inbox() = scene("inbox") { ZloAppRoot(container, null) {} }
     @Test fun inboxLight() = scene("inbox-light", false) { ZloAppRoot(container, null) {} }
     @Test fun empty() {
