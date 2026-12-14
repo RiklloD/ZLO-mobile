@@ -1,6 +1,7 @@
 package com.zlo.mobile.feature.thread.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,23 +15,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,22 +46,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zlo.mobile.core.model.AgentRequestItem
-import com.zlo.mobile.core.model.GateResolution
 import com.zlo.mobile.core.model.GatePromptView
+import com.zlo.mobile.core.model.GateResolution
 import com.zlo.mobile.core.model.GoalCheckStatus
 import com.zlo.mobile.core.model.GoalRecord
+import com.zlo.mobile.core.ui.components.ZloPrimaryButton
+import com.zlo.mobile.core.ui.components.ZloSecondaryButton
+import com.zlo.mobile.core.ui.theme.GeistMono
 import com.zlo.mobile.core.ui.theme.ZloTheme
 
-/** Pinned under the top bar whenever the agent is waiting on the person. */
+/** Keep decisions above the composer, scrolling long requests within the available space. */
 @Composable
 internal fun AttentionStrip(
+    modifier: Modifier,
     gate: GatePromptView?,
     requests: List<AgentRequestItem>,
     goal: GoalRecord?,
@@ -72,12 +77,12 @@ internal fun AttentionStrip(
 ) {
     if (gate == null && requests.isEmpty() && goal == null) return
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(max = 380.dp)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 6.dp)
-            .animateContentSize(),
+            .animateContentSize(tween(160)),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         gate?.let { GateCard(it, busy = "gate" in busyActions, onResolve = onResolveGate) }
@@ -91,7 +96,6 @@ internal fun AttentionStrip(
 @Composable
 private fun AttentionCard(
     accent: Color,
-    accentBg: Color,
     icon: ImageVector,
     eyebrow: String,
     trailing: String? = null,
@@ -103,27 +107,19 @@ private fun AttentionCard(
         color = colors.surfaceCard,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+            .border(1.dp, colors.borderStrong, RoundedCornerShape(14.dp)),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(accentBg)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(icon, null, tint = accent, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(eyebrow, style = MaterialTheme.typography.labelMedium, color = accent)
-                }
+                Icon(icon, null, tint = accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(eyebrow, style = MaterialTheme.typography.labelLarge, color = accent)
                 Spacer(Modifier.weight(1f))
                 trailing?.let {
                     Text(
                         it,
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.textTertiary,
+                        color = colors.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 8.dp),
@@ -144,68 +140,59 @@ private fun GateCard(
     onResolve: (GatePromptView, GateResolution, Boolean, String?) -> Unit,
 ) {
     val colors = ZloTheme.colors
+    val question = gate.gateKind.equals("question", ignoreCase = true)
     var declining by remember(gate.gateRef) { mutableStateOf(false) }
     AttentionCard(
         accent = colors.statusNeedsInput,
-        accentBg = colors.statusNeedsInputBg,
         icon = Icons.Outlined.Shield,
-        eyebrow = "Approval needed",
-        trailing = gate.capabilityId,
+        eyebrow = if (question) "Question" else "Approval needed",
+        trailing = gate.capabilityId?.substringAfterLast('.')?.replace('_', ' '),
     ) {
         Text(gate.title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
         gate.summary?.takeIf { it.isNotBlank() }?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary, maxLines = 8, overflow = TextOverflow.Ellipsis)
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
         }
         if (gate.details.isNotEmpty()) {
             Column(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(colors.codeBg)
+                    .background(colors.surfaceCanvas)
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 gate.details.forEach { d ->
-                    Row {
-                        Text(
-                            d.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.textTertiary,
-                            modifier = Modifier.width(84.dp),
-                            maxLines = 2,
-                        )
-                        Text(
-                            d.value,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = colors.textPrimary,
-                            maxLines = 6,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text(d.label, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                    Text(d.value, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = GeistMono),
+                        color = colors.textPrimary)
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = { declining = true }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Decline") }
-            if (gate.allowAlways) {
-                FilledTonalButton(
-                    onClick = { onResolve(gate, GateResolution.APPROVED, true, null) },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f),
-                ) { Text("Always") }
+        if (question) {
+            Text("Open this thread on your computer to answer.", style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary)
+            return@AttentionCard
+        }
+        var always by remember(gate.gateRef) { mutableStateOf(false) }
+        if (gate.allowAlways) {
+            Row(Modifier.fillMaxWidth().toggleable(always, enabled = !busy, role = Role.Checkbox,
+                onValueChange = { always = it }).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(always, onCheckedChange = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Always allow this action", style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary)
             }
-            Button(
-                onClick = { onResolve(gate, GateResolution.APPROVED, false, null) },
-                enabled = !busy,
-                modifier = Modifier.weight(1f),
-            ) { Text("Approve") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            ZloSecondaryButton("Deny", { declining = true }, Modifier.weight(1f), enabled = !busy)
+            ZloPrimaryButton("Approve", { onResolve(gate, GateResolution.APPROVED, gate.allowAlways && always, null) },
+                Modifier.weight(1f), enabled = !busy)
         }
     }
     if (declining) {
         var feedback by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { declining = false },
-            title = { Text("Decline ${gate.capabilityId ?: "this action"}?") },
+            title = { Text("Deny this action?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -227,7 +214,7 @@ private fun GateCard(
                 TextButton(onClick = {
                     declining = false
                     onResolve(gate, GateResolution.DECLINED, false, feedback.trim().ifEmpty { null })
-                }) { Text("Decline", color = colors.statusFailed) }
+                }) { Text("Deny", color = colors.statusFailed) }
             },
             dismissButton = { TextButton(onClick = { declining = false }) { Text("Cancel") } },
         )
@@ -244,9 +231,17 @@ private fun AgentRequestCard(
 ) {
     val colors = ZloTheme.colors
     val isSecret = request.kind.equals("secret", ignoreCase = true)
+    val isLink = request.kind == "environment_link"
+    if (!isSecret && !isLink) {
+        AttentionCard(colors.statusNeedsInput, Icons.Outlined.HelpOutline, request.title ?: "Question") {
+            request.prompt?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.textPrimary) }
+            Text("Open this thread on your computer to answer.", style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary)
+        }
+        return
+    }
     AttentionCard(
         accent = colors.statusNeedsInput,
-        accentBg = colors.statusNeedsInputBg,
         icon = if (isSecret) Icons.Outlined.Key else Icons.Outlined.Link,
         eyebrow = if (isSecret) "Secret requested" else "Machine link requested",
     ) {
@@ -256,13 +251,14 @@ private fun AgentRequestCard(
             color = colors.textPrimary,
         )
         request.prompt?.takeIf { it.isNotBlank() }?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
         }
         if (isSecret) {
             // Plain `remember` (not saveable): the secret never lands in the saved-state bundle.
             var value by remember(request.id) { mutableStateOf("") }
             var reveal by remember(request.id) { mutableStateOf(false) }
             OutlinedTextField(
+                enabled = !busy,
                 value = value,
                 onValueChange = { value = it },
                 label = { Text(request.label ?: "Secret") },
@@ -281,23 +277,22 @@ private fun AgentRequestCard(
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = { onAnswer(request, null, false) }, enabled = !busy, modifier = Modifier.weight(1f)) {
-                    Text("Decline")
-                }
-                Button(
+                ZloSecondaryButton("Deny", { onAnswer(request, null, false) }, Modifier.weight(1f), enabled = !busy)
+                ZloPrimaryButton("Submit",
                     onClick = {
                         val secret = value
+                        reveal = false
                         value = ""
                         onAnswer(request, secret, true)
                     },
                     enabled = !busy && value.isNotEmpty(),
                     modifier = Modifier.weight(1f),
-                ) { Text("Submit") }
+                )
             }
         } else {
             val targetEnvId = request.environmentId?.takeIf { it.isNotBlank() }
             request.hint?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
+                Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             }
             if (targetEnvId == null) {
                 Text(
@@ -307,17 +302,10 @@ private fun AgentRequestCard(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = { onAnswer(request, null, false) }, enabled = !busy, modifier = Modifier.weight(1f)) {
-                    Text("Decline")
-                }
+                ZloSecondaryButton("Deny", { onAnswer(request, null, false) }, Modifier.weight(1f), enabled = !busy)
                 if (targetEnvId != null) {
-                    Button(
-                        onClick = { onAnswer(request, targetEnvId, true) },
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Approve")
-                    }
+                    ZloPrimaryButton("Approve", { onAnswer(request, targetEnvId, true) },
+                        Modifier.weight(1f), enabled = !busy)
                 }
             }
         }
@@ -330,17 +318,17 @@ private fun AgentRequestCard(
 private fun GoalStrip(goal: GoalRecord, busy: Boolean, onRunCheck: () -> Unit, onStopRetrying: () -> Unit) {
     val colors = ZloTheme.colors
     val check = goal.check
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(check?.revision, check?.status) { mutableStateOf(check?.status == GoalCheckStatus.AWAITING_APPROVAL) }
     val status = check?.status
-    val (label, fg, bg) = when (status) {
-        GoalCheckStatus.AWAITING_APPROVAL -> Triple("Awaiting approval", colors.statusNeedsInput, colors.statusNeedsInputBg)
-        GoalCheckStatus.RUNNING, GoalCheckStatus.PENDING -> Triple("Running", colors.statusWorking, colors.statusWorkingBg)
-        GoalCheckStatus.PASSED -> Triple("Passed", colors.statusDone, colors.statusDoneBg)
-        GoalCheckStatus.FAILED -> Triple("Failed", colors.statusFailed, colors.statusFailedBg)
-        GoalCheckStatus.NEEDS_YOU -> Triple("Needs you", colors.statusNeedsInput, colors.statusNeedsInputBg)
-        GoalCheckStatus.STOPPED -> Triple("Stopped", colors.textSecondary, colors.surfaceElevated)
-        GoalCheckStatus.NOT_RUN -> Triple("Not run", colors.textSecondary, colors.surfaceElevated)
-        GoalCheckStatus.UNKNOWN, null -> Triple("Goal", colors.textSecondary, colors.surfaceElevated)
+    val (label, fg) = when (status) {
+        GoalCheckStatus.AWAITING_APPROVAL -> "Awaiting approval" to colors.statusNeedsInput
+        GoalCheckStatus.RUNNING, GoalCheckStatus.PENDING -> "Running" to colors.statusWorking
+        GoalCheckStatus.PASSED -> "Passed" to colors.statusDone
+        GoalCheckStatus.FAILED -> "Failed" to colors.statusFailed
+        GoalCheckStatus.NEEDS_YOU -> "Needs you" to colors.statusNeedsInput
+        GoalCheckStatus.STOPPED -> "Stopped" to colors.textSecondary
+        GoalCheckStatus.NOT_RUN -> "Not run" to colors.textSecondary
+        GoalCheckStatus.UNKNOWN, null -> "Goal" to colors.textSecondary
     }
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -349,9 +337,9 @@ private fun GoalStrip(goal: GoalRecord, busy: Boolean, onRunCheck: () -> Unit, o
             .fillMaxWidth()
             .border(0.5.dp, colors.hairline, RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
-            .clickable { expanded = !expanded },
+            .clickable { expanded = !expanded }.heightIn(min = 48.dp),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp).animateContentSize(tween(160)), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Flag, null, tint = colors.statusPinned, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(8.dp))
@@ -359,7 +347,7 @@ private fun GoalStrip(goal: GoalRecord, busy: Boolean, onRunCheck: () -> Unit, o
                     goal.objective,
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.textPrimary,
-                    maxLines = if (expanded) 6 else 1,
+                    maxLines = if (expanded) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
@@ -371,7 +359,6 @@ private fun GoalStrip(goal: GoalRecord, busy: Boolean, onRunCheck: () -> Unit, o
                         color = fg,
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(bg)
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
@@ -379,21 +366,19 @@ private fun GoalStrip(goal: GoalRecord, busy: Boolean, onRunCheck: () -> Unit, o
             if (check != null && expanded) {
                 Text(
                     "$ ${check.command}" + if (check.attempts > 0) "  ·  attempt ${check.attempts}/${check.maxAttempts}" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = GeistMono),
+                    color = colors.textPrimary,
                 )
                 check.outputTail?.takeIf { it.isNotBlank() }?.let {
                     Text(
                         it.takeLast(800),
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.textTertiary,
+                        color = colors.textSecondary,
                         maxLines = 10,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(colors.codeBg)
+                            .background(colors.surfaceCanvas)
                             .padding(8.dp),
                     )
                 }
@@ -402,13 +387,13 @@ private fun GoalStrip(goal: GoalRecord, busy: Boolean, onRunCheck: () -> Unit, o
                 status == GoalCheckStatus.NEEDS_YOU || status == GoalCheckStatus.STOPPED || status == GoalCheckStatus.NOT_RUN
             val canStop = status == GoalCheckStatus.RUNNING || status == GoalCheckStatus.PENDING ||
                 status == GoalCheckStatus.FAILED || status == GoalCheckStatus.NEEDS_YOU
-            if (check != null && (canRun || canStop)) {
+            if (check != null && ((canRun && expanded) || canStop)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (canStop) {
-                        OutlinedButton(onClick = onStopRetrying, enabled = !busy) { Text("Stop retrying") }
+                        ZloSecondaryButton("Stop retrying", onStopRetrying, enabled = !busy)
                     }
-                    if (canRun) {
-                        FilledTonalButton(onClick = onRunCheck, enabled = !busy) { Text("Run check") }
+                    if (canRun && expanded) {
+                        ZloPrimaryButton("Run check", onRunCheck, enabled = !busy)
                     }
                 }
             }

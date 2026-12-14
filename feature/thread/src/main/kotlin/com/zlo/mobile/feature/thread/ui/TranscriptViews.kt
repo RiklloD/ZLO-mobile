@@ -1,11 +1,6 @@
 package com.zlo.mobile.feature.thread.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -22,6 +17,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -42,7 +38,6 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,13 +49,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zlo.mobile.core.model.AttachmentView
 import com.zlo.mobile.core.model.TaskStatus
-import com.zlo.mobile.core.ui.components.EngineBadge
+import com.zlo.mobile.core.ui.components.ProviderMark
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.thread.NoticeTone
 import com.zlo.mobile.feature.thread.ToolActivity
@@ -94,7 +90,7 @@ private fun UserBubbleView(item: TranscriptItem.UserBubble, onAttachmentClick: (
             Modifier
                 .widthIn(max = 320.dp)
                 .clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer)
+                .background(colors.surfaceElevated)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -104,7 +100,7 @@ private fun UserBubbleView(item: TranscriptItem.UserBubble, onAttachmentClick: (
                 }
             }
             item.text?.let {
-                Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text(it, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
             }
         }
         val steer = item.steerAnnotation
@@ -113,7 +109,7 @@ private fun UserBubbleView(item: TranscriptItem.UserBubble, onAttachmentClick: (
             Text(
                 text = if (steer.waitingToBeRead) "Steer · waiting to be read" else "Steer · read",
                 style = MaterialTheme.typography.labelMedium,
-                color = if (steer.waitingToBeRead) colors.statusNeedsInput else colors.textTertiary,
+                color = if (steer.waitingToBeRead) colors.statusNeedsInput else colors.textSecondary,
             )
         }
         if (item.steerNotices.isNotEmpty()) {
@@ -136,7 +132,7 @@ internal fun AttachmentChip(att: AttachmentView, onClick: () -> Unit) {
             .clip(RoundedCornerShape(10.dp))
             .background(colors.surfaceCard.copy(alpha = 0.7f))
             .border(0.5.dp, colors.hairline, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick).heightIn(min = 48.dp)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -157,7 +153,7 @@ internal fun AttachmentChip(att: AttachmentView, onClick: () -> Unit) {
         )
         att.sizeBytes?.let {
             Spacer(Modifier.width(6.dp))
-            Text(formatBytes(it), style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
+            Text(formatBytes(it), style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
         }
     }
 }
@@ -177,7 +173,7 @@ internal fun AttachmentInfoDialog(att: AttachmentView, onDismiss: () -> Unit) {
                 Text(
                     "Previews of sent files open on the ZLO desktop or web app.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = ZloTheme.colors.textTertiary,
+                    color = ZloTheme.colors.textSecondary,
                 )
             }
         },
@@ -203,49 +199,7 @@ internal fun formatBytes(bytes: Long): String = when {
 
 @Composable
 private fun AssistantMessageView(item: TranscriptItem.AssistantMessage) {
-    Column(Modifier.fillMaxWidth().padding(end = 8.dp)) {
-        MarkdownContent(item.markdownBlocks)
-        if (item.isStreaming) {
-            Spacer(Modifier.size(6.dp))
-            StreamingCaret()
-        }
-    }
-}
-
-@Composable
-private fun StreamingCaret() {
-    val transition = rememberInfiniteTransition(label = "caret")
-    val alpha by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-        label = "caretAlpha",
-    )
-    Box(
-        Modifier
-            .size(width = 8.dp, height = 14.dp)
-            .alpha(alpha)
-            .clip(RoundedCornerShape(2.dp))
-            .background(ZloTheme.colors.statusWorking),
-    )
-}
-
-@Composable
-internal fun PulsingDot(color: Color, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 8.dp) {
-    val transition = rememberInfiniteTransition(label = "pulse")
-    val alpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
-        label = "pulseAlpha",
-    )
-    Box(
-        modifier
-            .size(size)
-            .alpha(alpha)
-            .clip(CircleShape)
-            .background(color),
-    )
+    MarkdownContent(item.markdownBlocks, Modifier.fillMaxWidth())
 }
 
 // ------------------------------------------------------------------ work group
@@ -253,40 +207,34 @@ internal fun PulsingDot(color: Color, modifier: Modifier = Modifier, size: andro
 @Composable
 private fun WorkGroupView(group: TranscriptItem.WorkGroup) {
     val colors = ZloTheme.colors
-    // Expanded while running; collapses itself once the run moves on, unless the user pinned it open.
-    var userToggle by rememberSaveable(group.id) { mutableStateOf<Boolean?>(null) }
-    val expanded = userToggle ?: group.isRunning
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .border(0.5.dp, colors.hairline, RoundedCornerShape(12.dp))
-            .background(colors.surfaceCard.copy(alpha = 0.55f))
-            .animateContentSize(),
-    ) {
+    val tools = group.toolActivities
+    val summary = when {
+        !group.isRunning && tools.isNotEmpty() && tools.all { it.status == ToolStatus.DONE && it.displayName == "read_file" } ->
+            if (tools.size == 1) "Read a file" else "Read ${tools.size} files"
+        else -> group.summaryLabel.replace('_', ' ')
+    }
+    var expanded by rememberSaveable(group.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { userToggle = !expanded }
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+            Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (group.isRunning) {
-                PulsingDot(colors.statusWorking, size = 7.dp)
+                Box(Modifier.size(7.dp).clip(CircleShape).background(colors.statusWorking))
             } else {
                 val failed = group.toolActivities.any { it.status == ToolStatus.FAILED }
                 Icon(
                     Icons.Outlined.Build,
                     contentDescription = null,
-                    tint = if (failed) colors.statusFailed else colors.textTertiary,
+                    tint = if (failed) colors.statusFailed else colors.textSecondary,
                     modifier = Modifier.size(13.dp),
                 )
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                group.summaryLabel,
+                summary,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (group.isRunning) colors.statusWorking else colors.textSecondary,
+                color = colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -294,11 +242,15 @@ private fun WorkGroupView(group: TranscriptItem.WorkGroup) {
             Icon(
                 if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                 contentDescription = if (expanded) "Collapse" else "Expand",
-                tint = colors.textTertiary,
+                tint = colors.textSecondary,
                 modifier = Modifier.size(18.dp),
             )
         }
-        AnimatedVisibility(visible = expanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(tween(160)) + fadeIn(tween(140)),
+            exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+        ) {
             Column(
                 Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -308,8 +260,6 @@ private fun WorkGroupView(group: TranscriptItem.WorkGroup) {
                         text,
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary,
-                        maxLines = 6,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 group.toolActivities.forEach { ToolRow(it) }
@@ -327,19 +277,21 @@ private fun ToolRow(tool: ToolActivity) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = tool.outputPreview != null) { showOutput = !showOutput }
+            .clickable(enabled = tool.outputPreview != null || detail != null) { showOutput = !showOutput }
+            .heightIn(min = 48.dp)
             .padding(vertical = 3.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             when (tool.status) {
-                ToolStatus.RUNNING -> PulsingDot(colors.statusWorking, size = 6.dp)
+                ToolStatus.RUNNING -> Box(Modifier.size(6.dp).clip(CircleShape).background(colors.statusWorking))
                 ToolStatus.DONE -> Icon(Icons.Outlined.CheckCircle, null, tint = colors.statusDone, modifier = Modifier.size(12.dp))
                 ToolStatus.FAILED -> Icon(Icons.Outlined.ErrorOutline, null, tint = colors.statusFailed, modifier = Modifier.size(12.dp))
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                tool.displayName,
-                style = MaterialTheme.typography.labelSmall,
+                tool.displayName.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                style = MaterialTheme.typography.labelLarge,
                 color = colors.textPrimary,
             )
             if (detail != null) {
@@ -347,18 +299,21 @@ private fun ToolRow(tool: ToolActivity) {
                 Text(
                     detail,
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.textTertiary,
-                    maxLines = 1,
+                    color = colors.textSecondary,
+                    maxLines = if (showOutput) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
             }
         }
+        if (showOutput && tool.summary != null && tool.summary != detail) {
+            Text(tool.summary, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+        }
         if (showOutput && tool.outputPreview != null) {
             Spacer(Modifier.size(4.dp))
             Text(
                 tool.outputPreview.take(1_500),
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                style = MaterialTheme.typography.labelSmall,
                 color = colors.textSecondary,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -381,62 +336,34 @@ private fun SubagentCardView(item: TranscriptItem.SubagentCard, onOpenThread: (S
         TaskStatus.WAITING -> colors.statusLimited
         TaskStatus.COMPLETED -> colors.statusDone
         TaskStatus.FAILED, TaskStatus.INTERRUPTED -> colors.statusFailed
-        TaskStatus.CANCELLED, TaskStatus.UNKNOWN -> colors.textTertiary
+        TaskStatus.CANCELLED, TaskStatus.UNKNOWN -> colors.textSecondary
     }
     val child = task.childThreadId
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = colors.surfaceCard,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(0.5.dp, colors.hairline, RoundedCornerShape(14.dp))
-            .clip(RoundedCornerShape(14.dp))
+    val activity = if (task.status.isLive) {
+        task.progress?.lastTool ?: task.progress?.latestOutput
+    } else {
+        task.error ?: task.summary
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .clickable(enabled = child != null) { child?.let(onOpenThread) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (task.status.isLive) PulsingDot(statusColor, size = 8.dp) else Box(
-                    Modifier.size(8.dp).clip(CircleShape).background(statusColor),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    task.title.ifBlank { "Subagent" },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (child != null) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Open subagent thread", tint = colors.textTertiary, modifier = Modifier.size(16.dp))
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                EngineBadge(task.engineLabel)
-                Text(task.status.label, style = MaterialTheme.typography.labelMedium, color = statusColor)
-                task.progress?.toolCount?.takeIf { it > 0 }?.let {
-                    Text("· $it tools", style = MaterialTheme.typography.labelMedium, color = colors.textTertiary)
-                }
-            }
-            val progress = task.progress
-            if (task.status.isLive && progress != null) {
-                progress.lastTool?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                progress.latestOutput?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = colors.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-            } else {
-                (task.error ?: task.summary)?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (task.error != null) colors.statusFailed else colors.textTertiary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+        Box(Modifier.size(7.dp).clip(CircleShape).background(statusColor)
+            .semantics { contentDescription = task.status.label })
+        ProviderMark(task.provider ?: task.runtime, size = 17.dp)
+        val name = task.title.substringBefore(": ").ifBlank { "Subagent" }
+        Text(name, Modifier.weight(1f),
+            style = MaterialTheme.typography.titleSmall, color = colors.textPrimary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(activity ?: task.title.substringAfter(": ", task.status.label), Modifier.weight(1.4f),
+            textAlign = TextAlign.End,
+            style = MaterialTheme.typography.bodySmall, color = colors.textSecondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (child != null) {
+            Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Open subagent thread",
+                tint = colors.textSecondary, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -447,19 +374,19 @@ private fun SubagentCardView(item: TranscriptItem.SubagentCard, onOpenThread: (S
 private fun SystemNoticeView(item: TranscriptItem.SystemNotice) {
     val colors = ZloTheme.colors
     val (tint, icon) = when (item.tone) {
-        NoticeTone.NEUTRAL -> colors.textTertiary to Icons.Outlined.Info
+        NoticeTone.NEUTRAL -> colors.textSecondary to Icons.Outlined.Info
         NoticeTone.WARNING -> colors.statusNeedsInput to Icons.Outlined.WarningAmber
         NoticeTone.ERROR -> colors.statusFailed to Icons.Outlined.ErrorOutline
     }
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.Center,
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
         Spacer(Modifier.width(6.dp))
-        Text(item.text, style = MaterialTheme.typography.bodySmall, color = tint, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        Text(item.text, style = MaterialTheme.typography.bodyMedium, color = tint)
     }
 }

@@ -26,11 +26,10 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,7 +41,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,8 +63,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -74,10 +70,9 @@ import com.zlo.mobile.core.model.AttachmentView
 import com.zlo.mobile.core.model.StreamStatus
 import com.zlo.mobile.core.ui.components.ModelPickerSheet
 import com.zlo.mobile.core.ui.components.ZloEmptyState
-import com.zlo.mobile.core.ui.components.shortModelLabel
+import com.zlo.mobile.core.ui.components.ZloSkeletonLine
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.thread.PendingAttachment
-import com.zlo.mobile.feature.thread.PollMode
 import com.zlo.mobile.feature.thread.ThreadUiState
 import com.zlo.mobile.feature.thread.ThreadViewModel
 import com.zlo.mobile.feature.thread.TranscriptItem
@@ -139,20 +134,9 @@ internal fun ThreadScreenContent(
             // below only adds the keyboard height beyond the nav bar.
             .consumeWindowInsets(WindowInsets.systemBars),
     ) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding()) {
             ThreadTopBar(state, onBack, onOpenThread, onOpenInspector)
             HorizontalDivider(thickness = 0.5.dp, color = colors.hairline)
-            AttentionStrip(
-                gate = state.gate,
-                requests = state.agentRequests,
-                goal = state.activeGoal,
-                busyActions = state.ephemeral.busyActions,
-                onResolveGate = { g, res, always, feedback -> vm.resolveGate(g, res, always, feedback) },
-                onAnswerRequest = { req, value, approve -> vm.answerAgentRequest(req, value, approve) },
-                onRunCheck = vm::runGoalCheck,
-                onStopRetrying = vm::stopGoalRetrying,
-            )
-
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 TranscriptList(
                     state = state,
@@ -163,25 +147,30 @@ internal fun ThreadScreenContent(
                 )
             }
 
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding(),
-            ) {
+            Column(Modifier.fillMaxWidth()) {
                 if (state.isRunning) {
                     RunStatusBar(
-                        isExternal = state.isExternalRun,
-                        polling = state.pollMode == PollMode.FULL,
                         since = state.runningSince,
                         queuedCount = state.queuedCount,
-                        progressSummary = state.live.progressSummary.takeIf { state.live.isActive },
+                        progressSummary = if (state.gate != null || state.agentRequests.isNotEmpty()) "Waiting for you"
+                            else state.live.progressSummary.takeIf { state.live.isActive },
                         stopBusy = "stop" in state.ephemeral.busyActions,
                         canStop = state.activeRunId != null,
                         onStop = vm::stopRun,
                         onOpenQueue = { onOpenInspector(state.threadId) },
                     )
                 }
+                AttentionStrip(
+                    modifier = Modifier.weight(1f, fill = false),
+                    gate = state.gate,
+                    requests = state.agentRequests,
+                    goal = state.activeGoal,
+                    busyActions = state.ephemeral.busyActions,
+                    onResolveGate = { g, res, always, feedback -> vm.resolveGate(g, res, always, feedback) },
+                    onAnswerRequest = { req, value, approve -> vm.answerAgentRequest(req, value, approve) },
+                    onRunCheck = vm::runGoalCheck,
+                    onStopRetrying = vm::stopGoalRetrying,
+                )
                 val text = state.ephemeral.composerText
                 val suggestions = remember(text, state.data.commands) { vm.commandSuggestions(text) }
                 ThreadComposer(
@@ -193,6 +182,7 @@ internal fun ThreadScreenContent(
                     onPickFile = { pickFile.launch("*/*") },
                     sending = state.ephemeral.sending,
                     isRunning = state.isRunning,
+                    isCommand = state.isCommand,
                     providerId = state.data.route?.provider ?: state.inboxRow?.engines?.firstOrNull()?.provider,
                     modelLabel = state.modelLabel,
                     effort = state.data.route?.effort,
@@ -210,10 +200,8 @@ internal fun ThreadScreenContent(
         SnackbarHost(
             snackbar,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(bottom = 120.dp),
+                .align(Alignment.TopCenter)
+                .padding(top = 60.dp),
         )
     }
 
@@ -249,28 +237,17 @@ private fun ThreadTopBar(
         Modifier
             .fillMaxWidth()
             .background(colors.surfaceCanvas)
-            .statusBarsPadding()
             .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textPrimary)
         }
-        Column(Modifier.weight(1f)) {
-            state.parent?.let { parent ->
-                Text(
-                    "← Parent Thread",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.statusPinned,
-                    modifier = Modifier
-                        .padding(bottom = 3.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .border(0.5.dp, colors.statusPinned.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
-                        .clickable { onOpenThread(parent.threadId) }
-                        .semantics { contentDescription = "Open parent thread ${parent.title.orEmpty()}" }
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
+        val parent = state.parent
+        Column(Modifier.weight(1f).heightIn(min = 48.dp)
+            .clickable(enabled = parent != null, onClickLabel = "Open parent thread") {
+                parent?.let { onOpenThread(it.threadId) }
+            }, verticalArrangement = Arrangement.Center) {
             Text(
                 state.data.title ?: state.inboxRow?.displayTitle ?: "Thread",
                 style = MaterialTheme.typography.titleMedium,
@@ -278,27 +255,17 @@ private fun ThreadTopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val parts = listOfNotNull(state.profileName, state.modelLabel?.let(::shortModelLabel))
-                if (parts.isNotEmpty()) {
-                    Text(
-                        parts.joinToString(" · ") + " · ",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-                val dot = when {
-                    state.pollMode == PollMode.FULL -> colors.statusWorking
-                    state.streamStatus == StreamStatus.LIVE -> colors.statusDone
-                    state.streamStatus == StreamStatus.CLOSED -> colors.textTertiary
-                    else -> colors.statusNeedsInput
-                }
-                Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
-                Spacer(Modifier.width(4.dp))
-                Text(state.streamLabel, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary, maxLines = 1)
+            val connection = when (state.streamStatus) {
+                StreamStatus.RECONNECTING -> "Reconnecting…"
+                StreamStatus.CLOSED -> "Offline"
+                else -> null
+            }
+            val subtitle = listOfNotNull(
+                if (parent != null) "↖ Parent thread" else state.profileName, connection,
+            ).joinToString(" · ")
+            if (subtitle.isNotEmpty()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Box {
@@ -334,8 +301,12 @@ private fun TranscriptList(
     val hasOlder = state.data.olderCursor != null
 
     if (!state.data.loaded) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+        Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ZloSkeletonLine(Modifier.fillMaxWidth(0.64f).align(Alignment.End))
+            Spacer(Modifier.height(12.dp))
+            ZloSkeletonLine(Modifier.fillMaxWidth())
+            ZloSkeletonLine(Modifier.fillMaxWidth(0.9f))
+            ZloSkeletonLine(Modifier.fillMaxWidth(0.55f))
         }
         return
     }
@@ -346,6 +317,17 @@ private fun TranscriptList(
             actionLabel = "Retry",
             onAction = onRetry,
         )
+        return
+    }
+
+    if (items.isEmpty() && !hasOlder) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            when {
+                state.gate != null || state.agentRequests.isNotEmpty() -> Unit
+                state.isRunning -> ZloSkeletonLine(Modifier.fillMaxWidth(0.6f))
+                else -> ZloEmptyState("Start a conversation", "Describe a task or attach a file below.")
+            }
+        }
         return
     }
 
@@ -376,29 +358,18 @@ private fun TranscriptList(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (hasOlder) {
             item(key = LOAD_EARLIER) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (state.data.loadingOlder) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        ZloSkeletonLine(Modifier.fillMaxWidth(0.6f))
                     } else {
                         TextButton(onClick = onLoadEarlier) { Text("Load earlier messages") }
                     }
                 }
-            }
-        }
-        if (items.isEmpty()) {
-            item(key = "empty") {
-                Text(
-                    "No messages yet. Say hello below.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textTertiary,
-                    modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
             }
         }
         items(items, key = { it.id }, contentType = { it::class.simpleName }) { item ->
@@ -413,7 +384,6 @@ private fun TranscriptList(
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = colors.surfaceElevated,
-                shadowElevation = 6.dp,
                 modifier = Modifier
                     .padding(bottom = 12.dp)
                     .border(0.5.dp, colors.hairline, RoundedCornerShape(999.dp))
@@ -423,9 +393,9 @@ private fun TranscriptList(
                         scope.launch { listState.animateScrollToItem(anchorIndex) }
                     },
             ) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (state.isRunning) {
-                        PulsingDot(colors.statusWorking, size = 6.dp)
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(colors.statusWorking))
                         Spacer(Modifier.width(6.dp))
                     }
                     Text("Jump to latest", style = MaterialTheme.typography.labelLarge, color = colors.textPrimary)

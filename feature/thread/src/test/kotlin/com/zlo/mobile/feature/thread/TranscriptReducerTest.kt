@@ -412,6 +412,7 @@ class TranscriptReducerTest {
         assertEquals("Partial answer", live.draftText)
         assertEquals(listOf("Let me check."), live.commentary.map { it.text })
         assertEquals("Allow edit?", live.gate?.title)
+        assertEquals("approval", live.gate?.gateKind)
         assertTrue(live.gate!!.allowAlways)
 
         val closed = """{"state":{"thread_id":"th","items":[{"type":"gate","run_id":"run-3","gate_ref":"g7","headline":"x","closed":true}]}}"""

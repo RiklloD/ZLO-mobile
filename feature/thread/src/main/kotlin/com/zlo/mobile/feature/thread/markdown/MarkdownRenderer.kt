@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,15 +48,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.toClipEntry
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -63,17 +62,19 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zlo.mobile.core.ui.theme.GeistMono
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun MarkdownContent(
     blocks: List<MarkdownBlock>,
     modifier: Modifier = Modifier,
     color: Color = ZloTheme.colors.textPrimary,
-    baseStyle: TextStyle = MaterialTheme.typography.bodyLarge,
+    baseStyle: TextStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
 ) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         blocks.forEach { block -> MarkdownBlockView(block, color, baseStyle) }
     }
 }
@@ -123,7 +124,7 @@ private fun ListView(items: List<ListItem>, ordered: Boolean, start: Int, color:
                         item.checked != null -> Icon(
                             imageVector = if (item.checked) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
                             contentDescription = if (item.checked) "Done" else "Not done",
-                            tint = if (item.checked) colors.statusDone else colors.textTertiary,
+                            tint = if (item.checked) colors.statusDone else colors.textSecondary,
                             modifier = Modifier.padding(top = 3.dp).size(14.dp),
                         )
                         ordered -> Text("${start + index}.", style = baseStyle, color = colors.textSecondary)
@@ -199,7 +200,7 @@ fun List<InlineRun>.toAnnotatedString(linkColor: Color, codeBg: Color): Annotate
         val style = SpanStyle(
             fontWeight = if (run.bold) FontWeight.SemiBold else null,
             fontStyle = if (run.italic) FontStyle.Italic else null,
-            fontFamily = if (run.code) FontFamily.Monospace else null,
+            fontFamily = if (run.code) GeistMono else null,
             fontSize = if (run.code) 13.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             background = if (run.code) codeBg else Color.Unspecified,
             textDecoration = if (run.strike) TextDecoration.LineThrough else null,
@@ -225,14 +226,14 @@ private data class SyntaxPalette(val keyword: Color, val string: Color, val comm
 private val DarkSyntax = SyntaxPalette(
     keyword = Color(0xFFC792EA),
     string = Color(0xFFA5D6A7),
-    comment = Color(0xFF6B768A),
+    comment = Color(0xFF9AA2B1),
     number = Color(0xFFF2B880),
     plain = Color(0xFFD7DEE9),
 )
 private val LightSyntax = SyntaxPalette(
     keyword = Color(0xFF7C3AED),
     string = Color(0xFF15803D),
-    comment = Color(0xFF7B879B),
+    comment = Color(0xFF596576),
     number = Color(0xFFB45309),
     plain = Color(0xFF1E293B),
 )
@@ -291,7 +292,7 @@ fun CodeBlockView(language: String?, code: String, isClosed: Boolean = true, mod
             Text(
                 text = language?.lowercase() ?: "code",
                 style = MaterialTheme.typography.labelSmall,
-                color = colors.textTertiary,
+                color = colors.textSecondary,
                 modifier = Modifier.weight(1f),
             )
             if (!isClosed) {
@@ -307,7 +308,7 @@ fun CodeBlockView(language: String?, code: String, isClosed: Boolean = true, mod
                         }
                         copied = true
                     }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .heightIn(min = 48.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AnimatedContent(
@@ -337,7 +338,7 @@ fun CodeBlockView(language: String?, code: String, isClosed: Boolean = true, mod
         SelectionContainer {
             Text(
                 text = highlighted,
-                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 18.sp),
+                style = TextStyle(fontFamily = GeistMono, fontSize = 13.sp, lineHeight = 20.sp),
                 color = palette.plain,
                 softWrap = false,
                 modifier = Modifier

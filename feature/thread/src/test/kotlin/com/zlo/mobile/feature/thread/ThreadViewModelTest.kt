@@ -91,6 +91,21 @@ class ThreadViewModelTest {
     }
 
     @Test
+    fun queuedCommandNeverExecutesImmediatelyIfCatalogArrivedAfterRender() = runTest(dispatcher) {
+        val vm = ThreadViewModel(CountingRepo(), "th-main-build")
+        runCurrent()
+        vm.updateComposer("/goal check startup")
+        runCurrent()
+        assertTrue(vm.uiState.value.isCommand)
+        val before = vm.uiState.value.queuedCount
+        vm.send(SendMode.QUEUE)
+        runCurrent()
+        assertEquals(before + 1, vm.uiState.value.queuedCount)
+        assertEquals("/goal check startup", vm.uiState.value.data.queue.items.last().text)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun idleNativeThreadDoesNotPoll() = runTest(dispatcher) {
         val repo = CountingRepo(queue = QueueDoc(threadId = "th-main-build", runtime = "ironclaw", running = false))
         val vm = ThreadViewModel(repo, "th-main-build")

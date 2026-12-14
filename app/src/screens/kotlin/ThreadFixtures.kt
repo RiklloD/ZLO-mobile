@@ -2,10 +2,26 @@ package com.zlo.mobile
 
 import com.zlo.mobile.core.model.*
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.serialization.json.JsonObject
 
 /** Keep screenshot-only transcripts out of the shipped demo inbox. */
 internal fun threadFixture(id: String, base: FakeAppContainer): AppContainer {
     val fake = object : ZloRepository by base.repository {
+        override suspend fun getThreadGoal(threadId: String): Result<ThreadGoalResponse> {
+            if (id != "goal") return base.repository.getThreadGoal(threadId)
+            val goal = GoalRecord("Verify startup time", check = GoalCheckRecord(
+                command = "./gradlew :benchmark:connectedCheck", status = GoalCheckStatus.AWAITING_APPROVAL))
+            return Result.success(ThreadGoalResponse(threadId, goal))
+        }
+
+        override fun observeThreadEvents(threadId: String) = if (id == "question") {
+            flowOf(ThreadStreamEvent.Frame(null, "gate", JsonObject(emptyMap()), gate = GatePromptView(
+                turnRunId = "review", gateRef = "device", gateKind = "question",
+                title = "Which phone should I use for the benchmark?",
+            )))
+        } else base.repository.observeThreadEvents(threadId)
+
         override suspend fun fetchTimeline(threadId: String, limit: Int, cursor: String?): Result<TimelinePage> {
             if (id == "loading") awaitCancellation()
             if (id == "error") return Result.failure(IllegalStateException("Check your connection and try again."))

@@ -120,7 +120,6 @@ data class ThreadUiState(
         get() = data.queue.running || live.isActive ||
             (!data.loaded && inboxRow?.status == com.zlo.mobile.core.model.InboxStatus.WORKING)
     val activeRunId: String? get() = data.queue.activeRunId ?: live.turnRunId?.takeIf { live.isActive }
-    val isExternalRun: Boolean get() = data.queue.isExternalRun
     val runningSince: Long? get() = inboxRow?.workingSince ?: ephemeral.runObservedSince
     val queuedCount: Int get() = data.queue.items.size
     val showInspectorBadge: Boolean get() = data.tasks.isNotEmpty() || data.queue.items.isNotEmpty()
@@ -131,17 +130,15 @@ data class ThreadUiState(
     val activeGoal: GoalRecord?
         get() = data.goal?.takeIf { it.status == com.zlo.mobile.core.model.GoalStatus.ACTIVE }
 
-    val streamLabel: String
-        get() = when {
-            pollMode == PollMode.FULL && isExternalRun -> "Polling (CLI)"
-            else -> when (streamStatus) {
-                StreamStatus.LIVE -> "Live"
-                StreamStatus.CONNECTING -> "Connecting"
-                StreamStatus.RECONNECTING -> "Reconnecting"
-                StreamStatus.POLLING_FALLBACK -> "Polling"
-                StreamStatus.CLOSED -> "Offline"
-            }
-        }
+    val isCommand: Boolean
+        get() = isCommand(ephemeral.composerText, ephemeral.attachments, data.commands)
+}
+
+private fun isCommand(text: String, attachments: List<PendingAttachment>, commands: List<CommandDescriptor>): Boolean {
+    val trimmed = text.trim()
+    if (attachments.isNotEmpty() || !trimmed.startsWith("/")) return false
+    val name = trimmed.removePrefix("/").substringBefore(' ')
+    return commands.any { it.name == name }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -464,17 +461,9 @@ class ThreadViewModel(
         val attachments = e.attachments
         if (text.isEmpty() && attachments.isEmpty()) return
 
-        val commandName = text.takeIf { it.startsWith("/") && attachments.isEmpty() }
-            ?.removePrefix("/")?.substringBefore(' ')
-        if (commandName != null && data.value.commands.any { it.name == commandName }) {
-            ephemeral.update { it.copy(composerText = "") }
-            executeCommand(text)
-            return
-        }
-
         if (mode == SendMode.QUEUE) {
             if (attachments.isNotEmpty()) {
-                toast("Queued messages can't carry attachments yet; send it or steer instead.", error = true)
+                toast("Use Steer to send attachments during a run.", error = true)
                 return
             }
             ephemeral.update { it.copy(sending = true) }
@@ -490,6 +479,12 @@ class ThreadViewModel(
                         toast("Couldn't queue: ${describe(err)}", error = true)
                     }
             }
+            return
+        }
+
+        if (isCommand(text, attachments, data.value.commands)) {
+            ephemeral.update { it.copy(composerText = "") }
+            executeCommand(text)
             return
         }
 
@@ -577,7 +572,7 @@ class ThreadViewModel(
 
     fun stopRun() {
         val runId = uiState.value.activeRunId ?: run {
-            toast("No active run id yet; try again in a moment.", error = true)
+            toast("Still connecting. Try stopping again in a moment.", error = true)
             return
         }
         withBusy("stop") {
@@ -640,7 +635,6 @@ class ThreadViewModel(
             repository.setThreadRoute(threadId, provider, model, effort)
                 .onSuccess { r ->
                     data.update { it.copy(route = r, providers = r.providers.ifEmpty { it.providers }) }
-                    toast("Next turn uses ${listOfNotNull(r.model ?: model, r.effort ?: effort).joinToString(" · ")}")
                 }
                 .onFailure { toast("Couldn't switch model: ${describe(it)}", error = true) }
         }

@@ -413,6 +413,7 @@ object TranscriptReducer {
                         gate = GatePromptView(
                             turnRunId = runId.orEmpty(),
                             gateRef = ref,
+                            gateKind = body.string("gate_kind"),
                             title = body.string("headline") ?: "Approval required",
                             summary = body.string("body") ?: reason,
                             capabilityId = body.string("capability_id"),

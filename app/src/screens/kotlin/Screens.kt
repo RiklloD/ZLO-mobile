@@ -232,6 +232,12 @@ class Screens {
     @Test fun emptyThread() = fixture("empty")
     @Test fun loadingThread() = fixture("loading")
     @Test fun errorThread() = fixture("error")
+    @Test fun goalCheck() = fixture("goal")
+    @Test fun questionGate() = fixture("question") {
+        settle()
+        compose.onNodeWithText("Question").assertIsDisplayed()
+        compose.onNodeWithText("Approve").assertDoesNotExist()
+    }
     @Test fun longAnswer() = fixture("answer")
     @Test fun foldedTools() = fixture("tools")
     @Test fun expandedTools() = fixture("tools", "thread-tools-expanded") {
