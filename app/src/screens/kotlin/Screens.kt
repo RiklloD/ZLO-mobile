@@ -103,6 +103,31 @@ class Screens {
 
     @Composable private fun Thread(id: String = main) = ThreadScreen(container, id, {}, {}, {})
 
+    private fun fixture(id: String, name: String = "thread-$id", interact: () -> Unit = {}) {
+        val data = threadFixture(id, container)
+        scene(name, interact = interact) { ThreadScreen(data, id, {}, {}, {}) }
+    }
+
+    @Test fun emptyThread() = fixture("empty")
+    @Test fun loadingThread() = fixture("loading")
+    @Test fun errorThread() = fixture("error")
+    @Test fun longAnswer() = fixture("answer")
+    @Test fun foldedTools() = fixture("tools")
+    @Test fun expandedTools() = fixture("tools", "thread-tools-expanded") {
+        compose.onNodeWithContentDescription("Expand").performClick()
+        settle()
+        compose.onNodeWithText("Startup.kt").assertIsDisplayed()
+    }
+    @Test fun secret() = scene("thread-secret", interact = {
+        compose.onNode(hasSetTextAction() and SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Password)).performTextInput("demo-only")
+    }) { Thread("th-child-net") }
+    @Test fun queued() = scene("thread-queued", interact = {
+        compose.onNode(hasSetTextAction()).performTextInput("Run the tests again.")
+        compose.onNodeWithText("Queue").performClick()
+        settle()
+        compose.onNodeWithText("2 queued").assertIsDisplayed()
+    }) { Thread() }
+
     @Test fun streaming() = scene("thread") { Thread() }
     @Test fun light() = scene("thread-light", false) { Thread() }
     @Test fun approval() = scene("thread-approval") { Thread("th-child-inbox") }
