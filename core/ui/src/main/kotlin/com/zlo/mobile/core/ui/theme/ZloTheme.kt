@@ -10,229 +10,139 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zlo.mobile.core.ui.R
 
 @Immutable
 data class ZloSemanticColors(
+    val dark: Boolean,
     val surfaceCanvas: Color,
+    val shell: Color,
     val surfaceCard: Color,
     val surfaceElevated: Color,
-    val hairline: Color,
     val textPrimary: Color,
     val textSecondary: Color,
     val textTertiary: Color,
-    val statusNeedsInput: Color,
-    val statusNeedsInputBg: Color,
-    val statusWorking: Color,
-    val statusWorkingBg: Color,
-    val statusDone: Color,
-    val statusDoneBg: Color,
-    val statusFailed: Color,
-    val statusFailedBg: Color,
-    val statusLimited: Color,
-    val statusLimitedBg: Color,
-    val statusPinned: Color,
-    val diffAdded: Color,
-    val diffAddedBg: Color,
-    val diffRemoved: Color,
-    val diffRemovedBg: Color,
-    val codeBg: Color,
+    val accent: Color,
+    val danger: Color,
+    val warning: Color,
+    val success: Color,
+) {
+    private val line = if (dark) Color.White else Color.Black
+    val hairline = line.copy(alpha = if (dark) .08f else .09f)
+    val borderStrong = line.copy(alpha = if (dark) .14f else .16f)
+    val statusNeedsInput = if (dark) accent else Color(0xFFB44108)
+    val statusWorking = warning
+    val statusDone = success
+    val statusFailed = danger
+    val statusLimited = warning
+    val statusPinned = textSecondary
+    val statusNeedsInputBg = statusNeedsInput.copy(alpha = .09f)
+    val statusWorkingBg = statusWorking.copy(alpha = .08f)
+    val statusDoneBg = success.copy(alpha = .09f)
+    val statusFailedBg = danger.copy(alpha = .09f)
+    val statusLimitedBg = statusWorkingBg
+    val diffAdded = success
+    val diffAddedBg = statusDoneBg
+    val diffRemoved = danger
+    val diffRemovedBg = statusFailedBg
+    val codeBg = if (dark) surfaceCard else shell
+
+    internal val material = (if (dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = textPrimary, onPrimary = surfaceCanvas,
+        secondary = textPrimary, onSecondary = surfaceCanvas,
+        tertiary = textPrimary, onTertiary = surfaceCanvas,
+        primaryContainer = surfaceElevated, onPrimaryContainer = textPrimary,
+        secondaryContainer = surfaceElevated, onSecondaryContainer = textPrimary,
+        tertiaryContainer = surfaceElevated, onTertiaryContainer = textPrimary,
+        background = surfaceCanvas, onBackground = textPrimary,
+        surface = surfaceCanvas, onSurface = textPrimary,
+        surfaceVariant = surfaceCard, onSurfaceVariant = textSecondary,
+        surfaceContainerLowest = surfaceCanvas, surfaceContainerLow = surfaceCard,
+        surfaceContainer = surfaceCard, surfaceContainerHigh = surfaceElevated,
+        surfaceContainerHighest = surfaceElevated, surfaceTint = Color.Transparent,
+        surfaceDim = shell, surfaceBright = surfaceCard,
+        inverseSurface = textPrimary, inverseOnSurface = surfaceCanvas, inversePrimary = surfaceCanvas,
+        outline = textTertiary, outlineVariant = borderStrong, scrim = Color.Black,
+        error = danger, onError = surfaceCanvas,
+        errorContainer = statusFailedBg.compositeOver(surfaceCard), onErrorContainer = textPrimary,
+    )
+}
+
+private val Dark = ZloSemanticColors(
+    true, Color(0xFF050505), Color(0xFF050505), Color(0xFF0F0F0F), Color(0xFF1A1A1A),
+    Color(0xFFEDEDED), Color(0xFF9E9E9E), Color(0xFF666666),
+    Color(0xFFFF8A4C), Color(0xFFF87171), Color(0xFFFBBF24), Color(0xFF4ADE80),
+)
+private val Light = ZloSemanticColors(
+    false, Color(0xFFFDFDFC), Color(0xFFF3F2EF), Color(0xFFFFFFFF), Color(0xFFE9E8E4),
+    Color(0xFF1C1B1A), Color(0xFF5F5E5A), Color(0xFF8F8D88),
+    Color(0xFFE8590C), Color(0xFFDC2626), Color(0xFFB45309), Color(0xFF15803D),
 )
 
-private val DarkSemantic = ZloSemanticColors(
-    surfaceCanvas = Color(0xFF0A0C10),
-    surfaceCard = Color(0xFF12161E),
-    surfaceElevated = Color(0xFF1A202C),
-    hairline = Color(0xFF232B3A),
-    textPrimary = Color(0xFFF3F5F8),
-    textSecondary = Color(0xFF9AA4B5),
-    textTertiary = Color(0xFF6B768A),
-    statusNeedsInput = Color(0xFFFFB020),
-    statusNeedsInputBg = Color(0x29FFB020),
-    statusWorking = Color(0xFF63A4FF),
-    statusWorkingBg = Color(0x2463A4FF),
-    statusDone = Color(0xFF34D399),
-    statusDoneBg = Color(0x2234D399),
-    statusFailed = Color(0xFFF87171),
-    statusFailedBg = Color(0x26F87171),
-    statusLimited = Color(0xFFC084FC),
-    statusLimitedBg = Color(0x24C084FC),
-    statusPinned = Color(0xFF818CF8),
-    diffAdded = Color(0xFF4ADE80),
-    diffAddedBg = Color(0x2222C55E),
-    diffRemoved = Color(0xFFF87171),
-    diffRemovedBg = Color(0x24EF4444),
-    codeBg = Color(0xFF0D1117),
+val Geist = FontFamily(
+    Font(R.font.geist),
+    Font(R.font.geist_medium, FontWeight.Medium),
+    Font(R.font.geist_semibold, FontWeight.SemiBold),
 )
+val GeistMono = FontFamily(Font(R.font.geist_mono))
 
-private val LightSemantic = ZloSemanticColors(
-    surfaceCanvas = Color(0xFFF6F7FA),
-    surfaceCard = Color(0xFFFFFFFF),
-    surfaceElevated = Color(0xFFEEF1F6),
-    hairline = Color(0xFFE0E5EE),
-    textPrimary = Color(0xFF0F172A),
-    textSecondary = Color(0xFF475569),
-    textTertiary = Color(0xFF7B879B),
-    statusNeedsInput = Color(0xFFD97706),
-    statusNeedsInputBg = Color(0x1FD97706),
-    statusWorking = Color(0xFF2563EB),
-    statusWorkingBg = Color(0x1A2563EB),
-    statusDone = Color(0xFF059669),
-    statusDoneBg = Color(0x1A059669),
-    statusFailed = Color(0xFFDC2626),
-    statusFailedBg = Color(0x1ADC2626),
-    statusLimited = Color(0xFF7C3AED),
-    statusLimitedBg = Color(0x1A7C3AED),
-    statusPinned = Color(0xFF4F46E5),
-    diffAdded = Color(0xFF15803D),
-    diffAddedBg = Color(0x1A16A34A),
-    diffRemoved = Color(0xFFB91C1C),
-    diffRemovedBg = Color(0x1ADC2626),
-    codeBg = Color(0xFFF1F4F9),
-)
-
-private val ZloDarkColorScheme = darkColorScheme(
-    primary = Color(0xFF7C9CFF),
-    onPrimary = Color(0xFF08142E),
-    primaryContainer = Color(0xFF1D2D57),
-    onPrimaryContainer = Color(0xFFD9E2FF),
-    secondary = Color(0xFF8FA7C7),
-    onSecondary = Color(0xFF0F1B2B),
-    secondaryContainer = Color(0xFF1F2A3B),
-    onSecondaryContainer = Color(0xFFD7E2F2),
-    tertiary = Color(0xFF34D399),
-    background = DarkSemantic.surfaceCanvas,
-    onBackground = DarkSemantic.textPrimary,
-    surface = DarkSemantic.surfaceCanvas,
-    onSurface = DarkSemantic.textPrimary,
-    surfaceVariant = DarkSemantic.surfaceCard,
-    onSurfaceVariant = DarkSemantic.textSecondary,
-    surfaceContainerLowest = Color(0xFF07090C),
-    surfaceContainerLow = Color(0xFF0E1219),
-    surfaceContainer = DarkSemantic.surfaceCard,
-    surfaceContainerHigh = DarkSemantic.surfaceElevated,
-    surfaceContainerHighest = Color(0xFF222A39),
-    outline = DarkSemantic.hairline,
-    outlineVariant = Color(0xFF1B2230),
-    error = DarkSemantic.statusFailed,
-    onError = Color(0xFF2B0707),
-)
-
-private val ZloLightColorScheme = lightColorScheme(
-    primary = Color(0xFF3B66F5),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFDBE4FF),
-    onPrimaryContainer = Color(0xFF0E2366),
-    secondary = Color(0xFF475569),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE2E8F0),
-    onSecondaryContainer = Color(0xFF1E293B),
-    tertiary = Color(0xFF059669),
-    background = LightSemantic.surfaceCanvas,
-    onBackground = LightSemantic.textPrimary,
-    surface = LightSemantic.surfaceCanvas,
-    onSurface = LightSemantic.textPrimary,
-    surfaceVariant = LightSemantic.surfaceCard,
-    onSurfaceVariant = LightSemantic.textSecondary,
-    surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF9FAFC),
-    surfaceContainer = LightSemantic.surfaceCard,
-    surfaceContainerHigh = LightSemantic.surfaceElevated,
-    surfaceContainerHighest = Color(0xFFE4E9F2),
-    outline = LightSemantic.hairline,
-    outlineVariant = Color(0xFFEAEFF6),
-    error = LightSemantic.statusFailed,
-    onError = Color.White,
+private fun type(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
+    fontFamily = Geist, fontWeight = weight, fontSize = size.sp, lineHeight = height.sp,
+    letterSpacing = (if (size >= 18) -.5 else -.1).sp,
 )
 
 val ZloTypography = Typography(
-    headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 21.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.25).sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.15).sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
-        letterSpacing = 0.2.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-    ),
+    displayLarge = type(48, 54, FontWeight.SemiBold),
+    displayMedium = type(40, 46, FontWeight.SemiBold),
+    displaySmall = type(34, 40, FontWeight.SemiBold),
+    headlineLarge = type(30, 36, FontWeight.SemiBold),
+    headlineMedium = type(26, 32, FontWeight.SemiBold),
+    headlineSmall = type(22, 28, FontWeight.SemiBold),
+    titleLarge = type(19, 26, FontWeight.SemiBold),
+    titleMedium = type(16, 22, FontWeight.SemiBold),
+    titleSmall = type(14, 20, FontWeight.Medium),
+    bodyLarge = type(16, 24), bodyMedium = type(14, 21), bodySmall = type(13, 18),
+    labelLarge = type(14, 20, FontWeight.Medium), labelMedium = type(12, 16, FontWeight.Medium),
+    labelSmall = type(11, 16).copy(fontFamily = GeistMono),
 )
 
-val LocalZloColors = staticCompositionLocalOf { DarkSemantic }
+object Space {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val gutter = 20.dp
+    val xl = 24.dp
+    val xxl = 32.dp
+}
+
+object Radius {
+    val small = 6.dp
+    val field = 10.dp
+    val card = 14.dp
+    val sheet = 22.dp
+}
+
+val LocalZloColors = staticCompositionLocalOf { Dark }
 
 object ZloTheme {
+    val hairline = .5.dp
+    val stroke = 1.dp
     val colors: ZloSemanticColors
         @Composable get() = LocalZloColors.current
 }
 
 @Composable
-fun ZloMobileTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit,
-) {
-    val semantic = if (darkTheme) DarkSemantic else LightSemantic
-    val scheme = if (darkTheme) ZloDarkColorScheme else ZloLightColorScheme
+fun ZloMobileTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+    val semantic = if (darkTheme) Dark else Light
     CompositionLocalProvider(LocalZloColors provides semantic) {
-        MaterialTheme(
-            colorScheme = scheme,
-            typography = ZloTypography,
-            content = content,
-        )
+        MaterialTheme(colorScheme = semantic.material, typography = ZloTypography, content = content)
     }
 }

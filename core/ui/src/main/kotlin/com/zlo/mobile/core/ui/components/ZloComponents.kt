@@ -11,9 +11,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -22,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,8 +30,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zlo.mobile.core.model.InboxStatus
+import com.zlo.mobile.core.ui.theme.Geist
 import com.zlo.mobile.core.ui.theme.ZloTheme
-import kotlin.math.abs
 
 @Composable
 fun StatusPill(
@@ -39,48 +39,34 @@ fun StatusPill(
     modifier: Modifier = Modifier,
     elapsedLabel: String? = null,
 ) {
-    val colors = ZloTheme.colors
-    val (label, fg, bg) = when (status) {
-        InboxStatus.NEEDS_INPUT -> Triple("Needs you", colors.statusNeedsInput, colors.statusNeedsInputBg)
-        InboxStatus.WORKING -> Triple(
-            if (elapsedLabel != null) "Running · $elapsedLabel" else "Running",
-            colors.statusWorking,
-            colors.statusWorkingBg,
-        )
-        InboxStatus.BACKGROUND -> Triple("Subagents", colors.statusWorking, colors.statusWorkingBg)
-        InboxStatus.DONE -> Triple("Done", colors.statusDone, colors.statusDoneBg)
-        InboxStatus.WOKE -> Triple("Woke", colors.statusDone, colors.statusDoneBg)
-        InboxStatus.FAILED -> Triple("Failed", colors.statusFailed, colors.statusFailedBg)
-        InboxStatus.INTERRUPTED -> Triple("Interrupted", colors.statusFailed, colors.statusFailedBg)
-        InboxStatus.LIMITED -> Triple("Limit hit", colors.statusLimited, colors.statusLimitedBg)
-        InboxStatus.STOPPED -> Triple("Stopped", colors.textSecondary, colors.surfaceElevated)
-        InboxStatus.UNKNOWN -> Triple("Active", colors.textSecondary, colors.surfaceElevated)
+    val c = ZloTheme.colors
+    val (label, color, icon) = when (status) {
+        InboxStatus.NEEDS_INPUT -> Triple("Needs you", c.statusNeedsInput, Icons.Outlined.PanTool)
+        InboxStatus.WORKING -> Triple("Working", c.statusWorking, Icons.Outlined.Timelapse)
+        InboxStatus.BACKGROUND -> Triple("Subagents", c.statusWorking, Icons.Outlined.AccountTree)
+        InboxStatus.DONE -> Triple("Done", c.success, Icons.Outlined.CheckCircle)
+        InboxStatus.WOKE -> Triple("Woke", c.success, Icons.Outlined.Alarm)
+        InboxStatus.FAILED -> Triple("Failed", c.danger, Icons.Outlined.ErrorOutline)
+        InboxStatus.INTERRUPTED -> Triple("Interrupted", c.danger, Icons.Outlined.PauseCircleOutline)
+        InboxStatus.LIMITED -> Triple("Limit hit", c.warning, Icons.Outlined.Speed)
+        InboxStatus.STOPPED -> Triple("Stopped", c.textSecondary, Icons.Outlined.StopCircle)
+        InboxStatus.UNKNOWN -> Triple("Active", c.textSecondary, Icons.Outlined.MoreHoriz)
     }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(icon, null, Modifier.size(15.dp), tint = color)
+        Text(
+            if (status == InboxStatus.WORKING && elapsedLabel != null) "$label · $elapsedLabel" else label,
+            color = color, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
 
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = bg,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(fg),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+// Snoozing is an inbox state, independent of the run status.
+@Composable
+fun SnoozedMark(modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(Icons.Outlined.Snooze, null, Modifier.size(15.dp), tint = ZloTheme.colors.textSecondary)
+        Text("Snoozed", color = ZloTheme.colors.textSecondary, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -124,21 +110,18 @@ fun ProfileMonogram(
         .take(2)
         .joinToString("") { it.first().uppercase() }
         .ifEmpty { "Z" }
-    val palette = listOf(
-        Color(0xFF4F46E5),
-        Color(0xFF0891B2),
-        Color(0xFF059669),
-        Color(0xFFD97706),
-        Color(0xFF9333EA),
-        Color(0xFFE11D48),
-    )
-    val tint = palette[abs(name.hashCode()) % palette.size]
+    val palette = if (ZloTheme.colors.dark) {
+        listOf(0xFFAFA5FF, 0xFF6DD9F3, 0xFF72DEB1, 0xFFFFC576, 0xFFD4A0FF, 0xFFFF92AB)
+    } else {
+        listOf(0xFF5044A1, 0xFF00657D, 0xFF046347, 0xFF874900, 0xFF773699, 0xFFA02343)
+    }
+    val tint = Color(palette[name.hashCode().mod(palette.size)])
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(10.dp))
-            .background(tint.copy(alpha = 0.18f))
-            .border(1.dp, tint.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+            .clip(RoundedCornerShape(28))
+            .background(tint.copy(alpha = 0.12f))
+            .border(1.dp, tint.copy(alpha = 0.35f), RoundedCornerShape(28)),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -146,7 +129,7 @@ fun ProfileMonogram(
             color = tint,
             fontSize = (size.value * 0.38f).sp,
             fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.SansSerif,
+            fontFamily = Geist,
         )
     }
 }
@@ -182,9 +165,7 @@ fun ZloEmptyState(
         )
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(16.dp))
-            Button(onClick = onAction) {
-                Text(actionLabel)
-            }
+            ZloPrimaryButton(actionLabel, onAction)
         }
     }
 }

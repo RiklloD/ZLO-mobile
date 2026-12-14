@@ -5,18 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Computer
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Inbox
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Inbox
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -25,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -33,6 +21,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.zlo.mobile.core.model.AppContainer
+import com.zlo.mobile.core.ui.components.ZloBottomBar
+import com.zlo.mobile.core.ui.components.ZloTab
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.connect.ComputersScreen
 import com.zlo.mobile.feature.connect.ConnectScreen
@@ -46,6 +36,7 @@ import com.zlo.mobile.feature.inbox.SearchArchiveScreen
 import com.zlo.mobile.feature.inspector.ThreadInspectorSheet
 import com.zlo.mobile.feature.notify.MonitorSettingsScreen
 import com.zlo.mobile.feature.thread.ThreadScreen
+import kotlinx.coroutines.flow.first
 
 private object Routes {
     const val CONNECT = "connect"
@@ -90,7 +81,8 @@ fun ZloAppRoot(
             showHostSwitcher = false
             showNewThreadSheet = false
             inspectorThreadId = null
-            if (navController.currentDestination?.route != Routes.CONNECT) {
+            // Scaffold subcomposes NavHost during layout. Wait for its initial destination.
+            if (navController.currentBackStackEntryFlow.first().destination.route != Routes.CONNECT) {
                 navController.navigate(Routes.CONNECT) {
                     popUpTo(0) { inclusive = true }
                     launchSingleTop = true
@@ -101,6 +93,7 @@ fun ZloAppRoot(
 
     LaunchedEffect(deepLinkUri, hasEnvironment) {
         val raw = deepLinkUri ?: return@LaunchedEffect
+        navController.currentBackStackEntryFlow.first()
         val parsed = runCatching { Uri.parse(raw) }.getOrNull()
         when {
             parsed?.scheme == "zlo" && parsed.host == "thread" -> {
@@ -124,85 +117,18 @@ fun ZloAppRoot(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-    val showBottomBar =
-        currentRoute == Routes.INBOX || currentRoute == Routes.PROFILES || currentRoute == Routes.COMPUTERS
-
+    val tabs = mapOf(ZloTab.Inbox to Routes.INBOX, ZloTab.Profiles to Routes.PROFILES, ZloTab.Computers to Routes.COMPUTERS)
+    val selected = tabs.entries.firstOrNull { it.value == currentRoute }?.key
     Scaffold(
         containerColor = ZloTheme.colors.surfaceCanvas,
         bottomBar = {
-            if (showBottomBar) {
-                NavigationBar(
-                    containerColor = ZloTheme.colors.surfaceCard,
-                ) {
-                    NavigationBarItem(
-                        selected = currentRoute == Routes.INBOX,
-                        onClick = {
-                            navController.navigate(Routes.INBOX) {
-                                popUpTo(Routes.INBOX) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentRoute == Routes.INBOX) {
-                                    Icons.Rounded.Inbox
-                                } else {
-                                    Icons.Outlined.Inbox
-                                },
-                                contentDescription = "Inbox",
-                            )
-                        },
-                        label = { Text("Inbox") },
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == Routes.PROFILES,
-                        onClick = {
-                            navController.navigate(Routes.PROFILES) {
-                                popUpTo(Routes.INBOX) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentRoute == Routes.PROFILES) {
-                                    Icons.Rounded.Folder
-                                } else {
-                                    Icons.Outlined.Folder
-                                },
-                                contentDescription = "Profiles",
-                            )
-                        },
-                        label = { Text("Profiles") },
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == Routes.COMPUTERS,
-                        onClick = {
-                            navController.navigate(Routes.COMPUTERS) {
-                                popUpTo(Routes.INBOX) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = if (currentRoute == Routes.COMPUTERS) {
-                                    Icons.Rounded.Computer
-                                } else {
-                                    Icons.Outlined.Computer
-                                },
-                                contentDescription = "Computers",
-                            )
-                        },
-                        label = { Text("Computers") },
-                    )
+            if (selected != null) {
+                ZloBottomBar(selected) { tab ->
+                    navController.navigate(tabs.getValue(tab)) {
+                        popUpTo(Routes.INBOX) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
                 }
             }
         },
