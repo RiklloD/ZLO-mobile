@@ -86,6 +86,65 @@ class Screens {
         settle()
         compose.onNode(hasSetTextAction()).performTextInput("ZLO")
     }) { ZloAppRoot(container, null) {} }
+    private fun computersFixture(unreachable: Boolean): AppContainer {
+        val mac = container.repository.environments.value.single()
+        val laptop = mac.copy(environmentId = "laptop", label = "Travel laptop",
+            routes = listOf(SavedRoute(RouteKind.TAILNET, "https://travel.tailabc123.ts.net")))
+        return object : AppContainer by container {
+            override val connectionStore = object : ConnectionStore by container.repository {
+                override val environments = kotlinx.coroutines.flow.MutableStateFlow(listOf(mac, laptop))
+                override val connectionStatus = if (unreachable) {
+                    kotlinx.coroutines.flow.MutableStateFlow<ConnectionStatus>(ConnectionStatus.Error(mac, "Offline"))
+                } else container.repository.connectionStatus
+            }
+        }
+    }
+
+    @Test fun switcher() {
+        val hosts = computersFixture(false)
+        scene("host-switcher") { HostSwitcherSheet(hosts, {}, {}, {}) }
+    }
+
+    @Test fun unreachable() {
+        val hosts = computersFixture(true)
+        scene("computers-unreachable") { ComputersScreen(hosts, {}, {}) }
+    }
+
+    private fun pairingScene(failed: Boolean) {
+        val app = object : AppContainer by container {
+            override val pairingService = object : PairingService by container.repository {
+                override suspend fun probeDescriptor(origin: String): Result<EnvironmentDescriptor> =
+                    if (failed) Result.failure(ZloError.Unreachable("studio-mac.tailabc123.ts.net"))
+                    else container.repository.probeDescriptor(origin).map { it.copy(pairing = listOf(PairingMethod.ONE_TIME_CODE)) }
+            }
+        }
+        scene(if (failed) "connect-failed" else "connect-code") {
+            ConnectScreen(app, "https://studio-mac.tailabc123.ts.net:8443", {})
+        }
+    }
+
+    @Test fun codeEntry() = pairingScene(false)
+    @Test fun pairingFailed() = pairingScene(true)
+
+    @Test fun deviceAccess() {
+        val app = object : AppContainer by container {
+            override val pairingService = object : PairingService by container.repository {
+                override suspend fun listDevices() = container.repository.listDevices().map {
+                    it + DeviceRecord("tablet", "Studio tablet", os = "Android", lastSeenAt = java.time.Instant.now().minusSeconds(300).toString())
+                }
+                override suspend fun mintPairingCode() = Result.success(
+                    PairingCodeIssued("7KQ2-M9XD-4TRA", java.time.Instant.now().plusSeconds(300).toString()))
+            }
+        }
+        scene("devices-code", interact = { tab("Create pairing code") }) { DevicesScreen(app) {} }
+    }
+
+    @Test fun monitorEnabled() {
+        runBlocking { container.repository.update { it.copy(backgroundMonitorEnabled = true) } }
+        org.robolectric.Shadows.shadowOf(compose.activity.application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        scene("monitor-enabled") { MonitorSettingsScreen(container, {}, {}) }
+    }
+
     @Test fun devices() = scene("devices") { DevicesScreen(container) {} }
     @Test fun monitor() = scene("monitor-settings") { MonitorSettingsScreen(container, {}, {}) }
     @Test fun connect() {
@@ -194,15 +253,49 @@ class Screens {
         NewThreadBottomSheet(container, "zlo-mobile", {}, {})
     }
 
+    @Test fun emptyInspector() = scene("inspector-empty") {
+        ThreadInspectorSheet(container, "empty", {}, {})
+    }
+
+    @Test fun largeDiff() {
+        val app = object : AppContainer by container {
+            override val repository = object : ZloRepository by container.repository {
+                override suspend fun getGitDiff(threadId: String, scope: GitDiffScope, path: String?) =
+                    Result.success(GitPatchView(patch = buildString {
+                        val file = "core/net/src/main/kotlin/ZloSseClient.kt"
+                        appendLine("diff --git a/$file b/$file")
+                        appendLine("--- a/$file")
+                        appendLine("+++ b/$file")
+                        appendLine("@@ -120,900 +120,1200 @@ class Connection {")
+                        repeat(300) { n ->
+                            appendLine("     fun retry$n() {")
+                            appendLine("-        reconnect()")
+                            appendLine("+        val delayMillis = retryPolicy.nextDelay(attempt, network.isMetered)")
+                            appendLine("+        schedule(delayMillis)")
+                            appendLine("     }")
+                        }
+                    }))
+            }
+        }
+        scene("inspector-large-diff", interact = {
+            compose.onNode(hasText("Git", substring = true) and isSelectable()).performClick()
+            settle()
+            tab("ZloSseClient.kt")
+        }) { ThreadInspectorSheet(app, main, {}, {}) }
+    }
+
     private fun inspector(tab: String) = scene("inspector-${tab.lowercase()}", interact = {
         compose.onNode(hasText(tab, substring = true) and isSelectable()).performClick()
     }) {
         Thread()
-        ThreadInspectorSheet(container, main, {}, {})
+        ThreadInspectorSheet(androidx.compose.runtime.remember { InspectorFixture(container) }, main, {}, {})
     }
 
     @Test fun subagents() = inspector("Subagents")
-    @Test fun queue() = inspector("Queue")
+    @Test fun queue() {
+        runBlocking { container.repository.mutateQueue(main, "add", null, "Check the layout on a narrow phone.", null) }
+        inspector("Queue")
+    }
     @Test fun git() = inspector("Git")
     @Test fun sheetGallery() = scene("gallery-sheet") {
         ZloAppRoot(container, null) {}
