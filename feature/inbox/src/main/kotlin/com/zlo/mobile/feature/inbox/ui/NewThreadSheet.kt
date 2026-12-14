@@ -19,8 +19,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -49,7 +49,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,20 +74,20 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import com.zlo.mobile.core.model.AppContainer
+import com.zlo.mobile.core.ui.components.ModelPickerSheet
+import com.zlo.mobile.core.ui.components.ModelPill
 import com.zlo.mobile.core.ui.components.ProfileMonogram
-import com.zlo.mobile.core.ui.components.shortModelLabel
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.inbox.domain.ProfileSectionModel
 import com.zlo.mobile.feature.inbox.domain.RouteSelection
 import com.zlo.mobile.feature.inbox.state.NewThreadController
 import com.zlo.mobile.feature.inbox.state.PendingAttachment
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -149,8 +148,21 @@ internal fun NewThreadSheet(
     }
 
     if (pickingModel) {
+        val current = controller.selection
         ModelPickerSheet(
-            controller = controller,
+            providers = controller.providers,
+            loading = controller.providersLoading,
+            currentProvider = current.provider,
+            currentModel = current.model,
+            currentEffort = current.effort,
+            onReset = if (!controller.routeTouched) null else ({
+                controller.resetRouteToDefault()
+                pickingModel = false
+            }),
+            onApply = { provider, model, effort ->
+                controller.selectRoute(RouteSelection(provider, model, effort))
+                pickingModel = false
+            },
             onDismiss = { pickingModel = false },
         )
     }
@@ -233,17 +245,9 @@ private fun Composer(
                     modifier = Modifier.size(16.dp),
                 )
             }
-            ComposerChip(onClick = onPickModel, enabled = !controller.launching) {
-                Text(
-                    routeLabel(controller),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (controller.routeTouched) MaterialTheme.colorScheme.primary else c.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 200.dp),
-                )
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = c.textTertiary, modifier = Modifier.size(16.dp))
-            }
+            val current = controller.selection
+            ModelPill(current.provider, current.model, current.effort, onPickModel,
+                Modifier.widthIn(max = 260.dp), enabled = !controller.launching)
         }
 
         Spacer(Modifier.height(8.dp))
@@ -385,17 +389,6 @@ private fun Composer(
             }
         }
     }
-}
-
-private fun routeLabel(controller: NewThreadController): String {
-    val sel = controller.selection
-    if (controller.providersLoading && sel.model == null) return "Loading models…"
-    val providerName = controller.providers.firstOrNull { it.provider == sel.provider }?.name ?: sel.provider
-    val parts = listOfNotNull(
-        sel.model?.let(::shortModelLabel) ?: providerName ?: "Profile default",
-        sel.effort,
-    )
-    return parts.joinToString(" · ")
 }
 
 @Composable
@@ -612,126 +605,6 @@ private fun ProfilePicker(
                     )
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ModelPickerSheet(
-    controller: NewThreadController,
-    onDismiss: () -> Unit,
-) {
-    val c = ZloTheme.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var draft by remember { mutableStateOf(controller.selection) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = c.surfaceCard) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
-        ) {
-            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Model", style = MaterialTheme.typography.titleLarge, color = c.textPrimary, modifier = Modifier.weight(1f))
-                if (controller.routeTouched) {
-                    TextButton(onClick = {
-                        controller.resetRouteToDefault()
-                        onDismiss()
-                    }) { Text("Use profile default") }
-                }
-            }
-            if (controller.providers.isEmpty()) {
-                Text(
-                    if (controller.providersLoading) "Loading providers…" else "No signed-in providers on this host. The profile default will be used.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = c.textTertiary,
-                    modifier = Modifier.padding(20.dp),
-                )
-            }
-            LazyColumn(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp),
-            ) {
-                controller.providers.forEach { provider ->
-                    item(key = "h:${provider.provider}") {
-                        Row(
-                            Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                provider.name.uppercase(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = c.textTertiary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            if (provider.worktrees) {
-                                Spacer(Modifier.width(6.dp))
-                                Icon(Icons.AutoMirrored.Rounded.CallSplit, contentDescription = "Supports worktrees", tint = c.textTertiary, modifier = Modifier.size(12.dp))
-                            }
-                        }
-                    }
-                    val models = provider.models.ifEmpty { listOf<String?>(null) }
-                    items(models, key = { "m:${provider.provider}:${it ?: "default"}" }) { model ->
-                        val selected = draft.provider == provider.provider && draft.model == model
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    val efforts = provider.effortsForModel(model)
-                                    draft = RouteSelection(
-                                        provider = provider.provider,
-                                        model = model,
-                                        effort = draft.effort?.takeIf { it in efforts },
-                                    )
-                                }
-                                .padding(horizontal = 20.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                model?.let(::shortModelLabel) ?: "${provider.name} default",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (selected) MaterialTheme.colorScheme.primary else c.textPrimary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (selected) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-            }
-            val efforts = controller.providers.firstOrNull { it.provider == draft.provider }?.effortsForModel(draft.model).orEmpty()
-            if (efforts.isNotEmpty()) {
-                HorizontalDivider(color = c.hairline, thickness = 0.5.dp)
-                Text(
-                    "EFFORT",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = c.textTertiary,
-                    modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 6.dp),
-                )
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FilterPill("Default", selected = draft.effort == null, onClick = { draft = draft.copy(effort = null) })
-                    efforts.forEach { e ->
-                        FilterPill(e, selected = draft.effort == e, onClick = { draft = draft.copy(effort = e) })
-                    }
-                }
-            }
-            Button(
-                onClick = {
-                    if (draft.provider != null) controller.selectRoute(draft)
-                    onDismiss()
-                },
-                enabled = draft.provider != null,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            ) { Text("Done") }
         }
     }
 }

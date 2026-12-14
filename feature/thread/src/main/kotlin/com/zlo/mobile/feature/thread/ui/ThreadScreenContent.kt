@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zlo.mobile.core.model.AttachmentView
 import com.zlo.mobile.core.model.StreamStatus
+import com.zlo.mobile.core.ui.components.ModelPickerSheet
 import com.zlo.mobile.core.ui.components.ZloEmptyState
 import com.zlo.mobile.core.ui.components.shortModelLabel
 import com.zlo.mobile.core.ui.theme.ZloTheme
@@ -80,10 +81,10 @@ import com.zlo.mobile.feature.thread.PollMode
 import com.zlo.mobile.feature.thread.ThreadUiState
 import com.zlo.mobile.feature.thread.ThreadViewModel
 import com.zlo.mobile.feature.thread.TranscriptItem
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.UUID
 
 private const val BOTTOM_ANCHOR = "bottom-anchor"
 private const val LOAD_EARLIER = "load-earlier"
@@ -192,6 +193,7 @@ internal fun ThreadScreenContent(
                     onPickFile = { pickFile.launch("*/*") },
                     sending = state.ephemeral.sending,
                     isRunning = state.isRunning,
+                    providerId = state.data.route?.provider ?: state.inboxRow?.engines?.firstOrNull()?.provider,
                     modelLabel = state.modelLabel,
                     effort = state.data.route?.effort,
                     onOpenRoute = {
@@ -217,7 +219,7 @@ internal fun ThreadScreenContent(
 
     if (showRoute) {
         val route = state.data.route
-        RoutePickerSheet(
+        ModelPickerSheet(
             providers = state.data.providers.ifEmpty { route?.providers.orEmpty() },
             currentProvider = route?.provider,
             currentModel = route?.model,

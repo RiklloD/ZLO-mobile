@@ -14,8 +14,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AddCircleOutline
@@ -36,24 +35,18 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Queue
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,18 +57,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.graphics.SolidColor
 import coil.compose.AsyncImage
 import com.zlo.mobile.core.model.CommandDescriptor
-import com.zlo.mobile.core.model.ProviderInfo
+import com.zlo.mobile.core.ui.components.ModelPill
 import com.zlo.mobile.core.ui.components.formatElapsedDuration
-import com.zlo.mobile.core.ui.components.shortModelLabel
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.thread.DeliveryKind
 import com.zlo.mobile.feature.thread.DeliveryPill
@@ -152,7 +143,7 @@ internal fun RunStatusBar(
 
 // ------------------------------------------------------------------ composer
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ThreadComposer(
     text: String,
@@ -163,6 +154,7 @@ internal fun ThreadComposer(
     onPickFile: () -> Unit,
     sending: Boolean,
     isRunning: Boolean,
+    providerId: String?,
     modelLabel: String?,
     effort: String?,
     onOpenRoute: () -> Unit,
@@ -276,8 +268,9 @@ internal fun ThreadComposer(
                             )
                         }
                     }
-                    ModelPill(modelLabel, effort, onClick = onOpenRoute)
-                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.weight(1f)) {
+                        ModelPill(providerId, modelLabel, effort, onClick = onOpenRoute)
+                    }
                     Box {
                         val sendBg = if (canSend) MaterialTheme.colorScheme.primary else colors.surfaceElevated
                         Box(
@@ -373,29 +366,6 @@ private fun DeliveryBadge(pill: DeliveryPill) {
 }
 
 @Composable
-private fun ModelPill(modelLabel: String?, effort: String?, onClick: () -> Unit) {
-    val colors = ZloTheme.colors
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
-            .border(0.5.dp, colors.hairline, RoundedCornerShape(999.dp))
-            .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            listOfNotNull(modelLabel?.let(::shortModelLabel) ?: "Model", effort).joinToString(" · "),
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 180.dp),
-        )
-        Icon(Icons.Outlined.KeyboardArrowDown, "Switch model", tint = colors.textTertiary, modifier = Modifier.size(16.dp))
-    }
-}
-
-@Composable
 private fun PendingAttachmentChip(att: PendingAttachment, onRemove: () -> Unit) {
     val colors = ZloTheme.colors
     Row(
@@ -423,102 +393,4 @@ private fun PendingAttachmentChip(att: PendingAttachment, onRemove: () -> Unit) 
             Icon(Icons.Outlined.Close, "Remove ${att.filename}", tint = colors.textTertiary, modifier = Modifier.size(14.dp))
         }
     }
-}
-
-// ------------------------------------------------------------------ route picker
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-internal fun RoutePickerSheet(
-    providers: List<ProviderInfo>,
-    currentProvider: String?,
-    currentModel: String?,
-    currentEffort: String?,
-    busy: Boolean,
-    onApply: (provider: String?, model: String?, effort: String?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = ZloTheme.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var provider by remember(currentProvider, providers) {
-        mutableStateOf(currentProvider ?: providers.firstOrNull()?.provider)
-    }
-    var model by remember(currentModel) { mutableStateOf(currentModel) }
-    var effort by remember(currentEffort) { mutableStateOf(currentEffort) }
-    val info = providers.firstOrNull { it.provider == provider }
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = colors.surfaceCard) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text("Model for the next turn", style = MaterialTheme.typography.titleLarge, color = colors.textPrimary)
-            if (providers.isEmpty()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text("Loading providers…", color = colors.textSecondary)
-                }
-            } else {
-                SectionLabel("Provider")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    providers.forEach { p ->
-                        FilterChip(
-                            selected = p.provider == provider,
-                            onClick = {
-                                if (provider != p.provider) {
-                                    provider = p.provider
-                                    model = p.models.firstOrNull()
-                                    effort = null
-                                }
-                            },
-                            label = { Text(p.name + if (!p.authenticated) " · signed out" else "") },
-                        )
-                    }
-                }
-                if (info != null && info.models.isNotEmpty()) {
-                    HorizontalDivider(thickness = 0.5.dp, color = colors.hairline)
-                    SectionLabel("Model")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        info.models.forEach { m ->
-                            FilterChip(
-                                selected = m == model,
-                                onClick = {
-                                    model = m
-                                    if (effort != null && effort !in info.effortsForModel(m)) effort = null
-                                },
-                                label = { Text(shortModelLabel(m)) },
-                            )
-                        }
-                    }
-                }
-                val efforts = info?.effortsForModel(model).orEmpty()
-                if (efforts.isNotEmpty()) {
-                    HorizontalDivider(thickness = 0.5.dp, color = colors.hairline)
-                    SectionLabel("Effort")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        efforts.forEach { e ->
-                            FilterChip(selected = e == effort, onClick = { effort = if (effort == e) null else e }, label = { Text(e) })
-                        }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-                Spacer(Modifier.width(8.dp))
-                androidx.compose.material3.Button(
-                    onClick = { onApply(provider, model, effort) },
-                    enabled = !busy && provider != null,
-                ) { Text("Apply") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(text.uppercase(), style = MaterialTheme.typography.labelMedium, color = ZloTheme.colors.textTertiary)
 }
