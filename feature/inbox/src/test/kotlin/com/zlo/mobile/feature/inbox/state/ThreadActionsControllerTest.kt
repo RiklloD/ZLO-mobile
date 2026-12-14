@@ -80,7 +80,7 @@ class ThreadActionsControllerTest {
     }
 
     @Test
-    fun `pin, snooze and wake each send their own action`() = runTest(UnconfinedTestDispatcher()) {
+    fun `pin, unpin, wake and unsettle each send their own action`() = runTest(UnconfinedTestDispatcher()) {
         val repo = Recorder()
         val controller = ThreadActionsController(backgroundScope, repo)
         controller.perform(repo.row("th-thesis-draft"), ThreadAction.Pin)
