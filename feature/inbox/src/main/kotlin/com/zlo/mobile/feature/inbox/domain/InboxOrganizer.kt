@@ -229,10 +229,13 @@ object InboxOrganizer {
     /** A fork opened beside its parent on the desktop. Never a thread of its own; search still finds it. */
     fun isSideChat(row: InboxRow): Boolean = row.sideChatOf != null
 
+    /** Sent to another computer, where it continues. Off every shelf here; search still finds it. */
+    fun isMoved(row: InboxRow): Boolean = row.movedTo != null
+
     /**
      * The one rule for which rows are threads of their own and where they go.
      *
-     * 1. Side chats are dropped.
+     * 1. Side chats and threads that moved to another computer are dropped.
      * 2. A subagent nests under its parent when the parent is on the list, unless the
      *    parent is parked and the subagent is not (an open subagent never hides on a
      *    closed shelf). Members of a parent cycle stand on their own.
@@ -244,7 +247,7 @@ object InboxOrganizer {
         val listed = ArrayList<InboxRow>(rows.size)
         val byId = HashMap<String, InboxRow>(rows.size * 2)
         for (row in rows) {
-            if (isSideChat(row)) continue
+            if (isSideChat(row) || isMoved(row)) continue
             listed += row
             byId[row.threadId] = row
         }
@@ -548,8 +551,8 @@ object InboxOrganizer {
         val terms = query.trim().lowercase().split(WHITESPACE).filter { it.isNotEmpty() }
         val out = ArrayList<InboxRow>()
         for (row in applyPatches(rows, patches)) {
-            // A side chat is found by searching for it, never by browsing.
-            if (terms.isEmpty() && isSideChat(row)) continue
+            // A side chat or a moved thread is found by searching for it, never by browsing.
+            if (terms.isEmpty() && (isSideChat(row) || isMoved(row))) continue
             if (profileFilter != null && row.profileId != profileFilter) continue
             if (!matchesArchiveFilter(row, filter)) continue
             if (terms.isNotEmpty()) {

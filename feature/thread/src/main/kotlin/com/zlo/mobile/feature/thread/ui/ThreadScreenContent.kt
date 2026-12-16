@@ -70,6 +70,7 @@ import com.zlo.mobile.core.model.AttachmentView
 import com.zlo.mobile.core.model.StreamStatus
 import com.zlo.mobile.core.ui.components.ModelPickerSheet
 import com.zlo.mobile.core.ui.components.ZloEmptyState
+import com.zlo.mobile.core.ui.components.ZloPrimaryButton
 import com.zlo.mobile.core.ui.components.ZloSkeletonLine
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.thread.PendingAttachment
@@ -88,6 +89,7 @@ private const val LOAD_EARLIER = "load-earlier"
 internal fun ThreadScreenContent(
     vm: ThreadViewModel,
     state: ThreadUiState,
+    moved: MovedNotice? = null,
     onBack: () -> Unit,
     onOpenThread: (String) -> Unit,
     onOpenInspector: (String) -> Unit,
@@ -171,30 +173,34 @@ internal fun ThreadScreenContent(
                     onRunCheck = vm::runGoalCheck,
                     onStopRetrying = vm::stopGoalRetrying,
                 )
-                val text = state.ephemeral.composerText
-                val suggestions = remember(text, state.data.commands) { vm.commandSuggestions(text) }
-                ThreadComposer(
-                    text = text,
-                    onTextChange = vm::updateComposer,
-                    attachments = state.ephemeral.attachments,
-                    onRemoveAttachment = vm::removeAttachment,
-                    onPickImage = { pickImage.launch("image/*") },
-                    onPickFile = { pickFile.launch("*/*") },
-                    sending = state.ephemeral.sending,
-                    isRunning = state.isRunning,
-                    isCommand = state.isCommand,
-                    providerId = state.data.route?.provider ?: state.inboxRow?.engines?.firstOrNull()?.provider,
-                    modelLabel = state.modelLabel,
-                    effort = state.data.route?.effort,
-                    onOpenRoute = {
-                        vm.loadProviders()
-                        showRoute = true
-                    },
-                    suggestions = suggestions,
-                    onPickCommand = vm::pickCommand,
-                    onSend = vm::send,
-                    delivery = state.ephemeral.delivery,
-                )
+                if (moved != null) {
+                    MovedThreadNotice(moved)
+                } else {
+                    val text = state.ephemeral.composerText
+                    val suggestions = remember(text, state.data.commands) { vm.commandSuggestions(text) }
+                    ThreadComposer(
+                        text = text,
+                        onTextChange = vm::updateComposer,
+                        attachments = state.ephemeral.attachments,
+                        onRemoveAttachment = vm::removeAttachment,
+                        onPickImage = { pickImage.launch("image/*") },
+                        onPickFile = { pickFile.launch("*/*") },
+                        sending = state.ephemeral.sending,
+                        isRunning = state.isRunning,
+                        isCommand = state.isCommand,
+                        providerId = state.data.route?.provider ?: state.inboxRow?.engines?.firstOrNull()?.provider,
+                        modelLabel = state.modelLabel,
+                        effort = state.data.route?.effort,
+                        onOpenRoute = {
+                            vm.loadProviders()
+                            showRoute = true
+                        },
+                        suggestions = suggestions,
+                        onPickCommand = vm::pickCommand,
+                        onSend = vm::send,
+                        delivery = state.ephemeral.delivery,
+                    )
+                }
             }
         }
         SnackbarHost(
@@ -221,6 +227,35 @@ internal fun ThreadScreenContent(
         )
     }
     inspectAttachment?.let { AttachmentInfoDialog(it, onDismiss = { inspectAttachment = null }) }
+}
+
+// ------------------------------------------------------------------ moved thread
+
+/** Where a thread that was sent to another computer continues; [onOpen] is null when this phone isn't paired with it. */
+internal data class MovedNotice(val label: String, val onOpen: (() -> Unit)?)
+
+/** Stands in for the composer: the computer takes no more messages for a moved thread. */
+@Composable
+private fun MovedThreadNotice(moved: MovedNotice) {
+    val colors = ZloTheme.colors
+    HorizontalDivider(thickness = 0.5.dp, color = colors.hairline)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
+        Text(
+            "This thread continues on ${moved.label}.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.textPrimary,
+        )
+        Text(
+            if (moved.onOpen != null) "Open it there, or start a new thread here."
+            else "Pair this phone with ${moved.label} to open it there, or start a new thread here.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        moved.onOpen?.let { open ->
+            ZloPrimaryButton("Open on ${moved.label}", onClick = open, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+        }
+    }
 }
 
 // ------------------------------------------------------------------ top bar

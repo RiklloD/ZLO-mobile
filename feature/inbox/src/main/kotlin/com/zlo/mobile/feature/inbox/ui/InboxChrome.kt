@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -63,6 +64,8 @@ import com.zlo.mobile.core.model.ConnectionStatus
 import com.zlo.mobile.core.model.InboxRow
 import com.zlo.mobile.core.model.InboxState
 import com.zlo.mobile.core.model.InboxStatus
+import com.zlo.mobile.core.model.SavedEnvironment
+import com.zlo.mobile.core.model.ThreadMoves
 import com.zlo.mobile.core.ui.components.formatRelativeTime
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.inbox.domain.InboxOrganizer
@@ -155,11 +158,19 @@ internal fun rememberThreadActionsUiState() = remember { ThreadActionsUiState() 
 @Composable
 internal fun ThreadActionsHost(
     state: ThreadActionsUiState,
+    container: AppContainer,
     onAction: (InboxRow, ThreadAction) -> Unit,
 ) {
     state.sheetRow?.let { row ->
+        val environments by container.connectionStore.environments.collectAsStateWithLifecycle()
+        val activeId by container.connectionStore.activeEnvironmentId.collectAsStateWithLifecycle()
         ThreadActionsSheet(
             row = row,
+            otherComputers = environments.filter { it.environmentId != activeId },
+            onContinueOn = { env ->
+                state.sheetRow = null
+                container.repository.moveThread(row.threadId, row.displayTitle, env.environmentId)
+            },
             onDismiss = { state.sheetRow = null },
             onAction = { action ->
                 state.sheetRow = null
@@ -193,6 +204,8 @@ internal fun ThreadActionsHost(
 @Composable
 private fun ThreadActionsSheet(
     row: InboxRow,
+    otherComputers: List<SavedEnvironment>,
+    onContinueOn: (SavedEnvironment) -> Unit,
     onDismiss: () -> Unit,
     onAction: (ThreadAction) -> Unit,
 ) {
@@ -272,6 +285,20 @@ private fun ThreadActionsSheet(
             if (row.status == InboxStatus.DONE || row.status == InboxStatus.WOKE) {
                 ActionRow(Icons.Rounded.DoneAll, "Mark read", onClick = { onAction(ThreadAction.MarkRead) })
             }
+            // A moved thread continues elsewhere already; it is sent once.
+            if (otherComputers.isNotEmpty() && row.movedTo == null) {
+                HorizontalDivider(color = c.hairline, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
+                val blocker = ThreadMoves.blocker(row)
+                otherComputers.forEach { env ->
+                    ActionRow(
+                        icon = Icons.Rounded.Computer,
+                        label = "Continue on ${env.label}",
+                        note = blocker,
+                        enabled = blocker == null,
+                        onClick = { onContinueOn(env) },
+                    )
+                }
+            }
             HorizontalDivider(color = c.hairline, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
             ActionRow(
                 icon = Icons.Rounded.DeleteOutline,
@@ -321,17 +348,25 @@ private fun ActionRow(
     icon: ImageVector,
     label: String,
     tint: Color = ZloTheme.colors.textPrimary,
+    note: String? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val ink = if (enabled) tint else ZloTheme.colors.textSecondary
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(16.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = tint, fontWeight = FontWeight.Medium)
+        Column {
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = ink, fontWeight = FontWeight.Medium)
+            if (note != null) {
+                Text(note, style = MaterialTheme.typography.bodySmall, color = ZloTheme.colors.textSecondary)
+            }
+        }
     }
 }

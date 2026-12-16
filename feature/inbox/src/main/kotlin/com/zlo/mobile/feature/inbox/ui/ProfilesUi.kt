@@ -339,5 +339,5 @@ internal fun ProfileDetail(
             }
         }
     }
-    ThreadActionsHost(actionsUi) { row, action -> vm.perform(row, action) }
+    ThreadActionsHost(actionsUi, container) { row, action -> vm.perform(row, action) }
 }

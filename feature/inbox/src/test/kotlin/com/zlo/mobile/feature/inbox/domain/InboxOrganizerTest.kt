@@ -4,6 +4,7 @@ import com.zlo.mobile.core.model.AgentRequestItem
 import com.zlo.mobile.core.model.HistorySearchHit
 import com.zlo.mobile.core.model.InboxEngine
 import com.zlo.mobile.core.model.InboxListResponse
+import com.zlo.mobile.core.model.InboxMovedTo
 import com.zlo.mobile.core.model.InboxProfile
 import com.zlo.mobile.core.model.InboxRow
 import com.zlo.mobile.core.model.InboxState
@@ -401,6 +402,19 @@ class InboxOrganizerTest {
         assertEquals(listOf("settled"), ids(ArchiveFilter.SETTLED))
         assertEquals(listOf("auto"), ids(ArchiveFilter.AUTOMATIONS))
         assertEquals(listOf("settled"), ids(ArchiveFilter.ALL, p = "ops"))
+    }
+
+    @Test
+    fun `a thread that moved to another computer is off every shelf and found by searching`() {
+        val moved = row("gone", state = InboxState.SETTLED, title = "Port the parser")
+            .copy(movedTo = InboxMovedTo("env-laptop", "Laptop", "t9"))
+        val rows = listOf(row("here"), moved)
+        val s = InboxOrganizer.organize(InboxListResponse(rows = rows))
+        assertEquals(listOf("here"), s.inbox.map { it.threadId })
+        assertTrue(s.settled.isEmpty())
+        assertTrue(InboxOrganizer.organizeProfile(rows, "dev", ProfileSegment.SETTLED).isEmpty())
+        assertEquals(listOf("here"), InboxOrganizer.searchLocal(rows, "").map { it.threadId })
+        assertEquals(listOf("gone"), InboxOrganizer.searchLocal(rows, "parser").map { it.threadId })
     }
 
     @Test

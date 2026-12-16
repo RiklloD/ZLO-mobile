@@ -153,6 +153,13 @@ interface ZloRepository {
 
     suspend fun applyGitAction(threadId: String, action: ThreadGitAction): Result<GitChangeResult>
 
+    // "Continue on another computer": this phone carries the thread between two paired computers.
+    val threadMove: StateFlow<ThreadMoveState?>
+
+    /** Sends [threadId] from the active computer to [toEnvironmentId]. One send at a time; outlives the screen. */
+    fun moveThread(threadId: String, title: String, toEnvironmentId: String)
+    fun clearThreadMove()
+
     // Live Streams (strictly bounded by StreamLane!)
     fun observeInboxEvents(): Flow<InboxStreamEvent>
     fun observeThreadEvents(threadId: String): Flow<ThreadStreamEvent>

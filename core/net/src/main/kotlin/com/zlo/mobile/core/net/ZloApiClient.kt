@@ -459,6 +459,33 @@ class ZloApiClient(
             deserializer = OffloadResponse.serializer(),
         )
 
+    // ---------------------------------------------------------------- thread move
+
+    /** One part of a thread for another computer. A working thread is refused. */
+    suspend fun moveExport(t: ApiTarget, threadId: String, part: Int): JsonObject =
+        moveCall(t, v2("threads", threadId, "move", "export"), buildJsonObject { put("part", part) })
+
+    /** One part of a thread arriving on this computer. */
+    suspend fun moveImport(t: ApiTarget, request: JsonObject): JsonObject =
+        moveCall(t, v2("thread-arrivals"), request)
+
+    /** The thread now continues on another computer: marked moved and settled here. */
+    suspend fun moveDone(t: ApiTarget, threadId: String, toEnvironmentId: String, toLabel: String, toThreadId: String) {
+        moveCall(
+            t,
+            v2("threads", threadId, "move", "done"),
+            buildJsonObject {
+                put("to_environment_id", toEnvironmentId)
+                put("to_label", toLabel)
+                put("to_thread_id", toThreadId)
+            },
+        )
+    }
+
+    private suspend fun moveCall(t: ApiTarget, segments: List<String>, body: JsonObject): JsonObject =
+        callElement(t, "POST", segments, body = body) as? JsonObject
+            ?: throw ZloError.Decode("Unexpected response from ${TransportRules.hostOf(t.baseUrl)}.")
+
     suspend fun peerLinks(t: ApiTarget): List<PeerLinkSummary> =
         call(t, "GET", listOf("api", "peer-links"), deserializer = PeerLinksResponse.serializer()).links
 

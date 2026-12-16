@@ -876,6 +876,39 @@ class FakeZloRepository(emptyInbox: Boolean = false, settledExtra: Int = 0) : Zl
     }
     override fun stopAllStreams() = Unit
 
+    // Thread move: a second computer and a send that stays in whatever state a scene sets.
+    val threadMoveState = MutableStateFlow<ThreadMoveState?>(null)
+    override val threadMove: StateFlow<ThreadMoveState?> = threadMoveState.asStateFlow()
+
+    val otherComputer = SavedEnvironment(
+        environmentId = "env-fake-other",
+        label = "Fedora",
+        routes = listOf(SavedRoute(RouteKind.TAILNET, "https://fedora.example.ts.net")),
+    )
+
+    fun addOtherComputer() {
+        _environments.value = _environments.value.filterNot { it.environmentId == otherComputer.environmentId } + otherComputer
+    }
+
+    /** Marks [threadId] as sent to [otherComputer], as the computer does after a move. */
+    fun markMoved(threadId: String) {
+        val to = InboxMovedTo(otherComputer.environmentId, otherComputer.label, "th-arrived")
+        _inboxState.value = _inboxState.value.copy(
+            rows = _inboxState.value.rows.map {
+                if (it.threadId == threadId) it.copy(state = InboxState.SETTLED, status = null, movedTo = to) else it
+            },
+        )
+    }
+
+    override fun moveThread(threadId: String, title: String, toEnvironmentId: String) {
+        val to = _environments.value.firstOrNull { it.environmentId == toEnvironmentId } ?: return
+        threadMoveState.value = ThreadMoveState.Sending(threadId, title, to.environmentId, to.label)
+    }
+
+    override fun clearThreadMove() {
+        threadMoveState.value = null
+    }
+
     override suspend fun saveDraft(draft: NewThreadDraft) {
         _pendingDraft.value = draft
     }

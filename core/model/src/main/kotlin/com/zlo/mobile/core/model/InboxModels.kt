@@ -87,6 +87,8 @@ data class InboxRow(
     @SerialName("title_pending") val titlePending: Boolean = false,
     val imported: String? = null,
     @SerialName("worktree_branch") val worktreeBranch: String? = null,
+    /** Set once the thread was sent to another computer: it continues there and is closed here. */
+    @SerialName("moved_to") val movedTo: InboxMovedTo? = null,
 ) {
     val displayTitle: String
         get() = title?.trim()?.takeIf { it.isNotEmpty() }
@@ -98,6 +100,14 @@ data class InboxRow(
     val isNeedsInput: Boolean
         get() = status == InboxStatus.NEEDS_INPUT
 }
+
+/** Where a moved thread continues: the computer and the thread's id there. */
+@Serializable
+data class InboxMovedTo(
+    @SerialName("environment_id") val environmentId: String = "",
+    val label: String = "",
+    @SerialName("thread_id") val threadId: String = "",
+)
 
 @Serializable
 data class InboxProfile(

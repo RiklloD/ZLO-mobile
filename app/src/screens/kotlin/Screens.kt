@@ -87,6 +87,37 @@ class Screens {
         compose.onNodeWithText("Unpin").assertExists()
     }) { ZloAppRoot(container, null) {} }
 
+    @Test fun inboxContinueOn() = scene("inbox-continue-on", interact = {
+        compose.onNodeWithContentDescription("Actions for ZLO v1.3 release checklist & migration notes").performClick()
+        settle()
+        compose.onNodeWithText("Continue on Fedora").assertExists()
+    }) {
+        container.repository.addOtherComputer()
+        ZloAppRoot(container, null) {}
+    }
+
+    @Test fun inboxMoveSending() = scene("inbox-move-sending") {
+        container.repository.threadMoveState.value =
+            ThreadMoveState.Sending(main, "ZLO v1.3 release checklist & migration notes", "env-fake-other", "Fedora")
+        ZloAppRoot(container, null) {}
+    }
+
+    @Test fun inboxMoveFailed() = scene("inbox-move-failed") {
+        container.repository.threadMoveState.value = ThreadMoveState.Failed(
+            main, "ZLO v1.3 release checklist & migration notes", "env-fake-other", "Fedora",
+            "Could not reach Fedora. Check that it is awake and on your tailnet.",
+        )
+        ZloAppRoot(container, null) {}
+    }
+
+    @Test fun threadMoved() = scene("thread-moved", interact = {
+        compose.onNodeWithText("Open on Fedora").assertExists()
+    }) {
+        container.repository.addOtherComputer()
+        container.repository.markMoved(main)
+        Thread()
+    }
+
     @Test fun inboxUndo() = scene("inbox-undo", interact = {
         val title = "ZLO v1.3 release checklist & migration notes"
         compose.onNodeWithText(title).performScrollTo().performTouchInput { swipeLeft() }

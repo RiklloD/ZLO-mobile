@@ -29,6 +29,7 @@ import com.zlo.mobile.core.model.ThreadGitAction
 import com.zlo.mobile.core.model.ThreadGoalResponse
 import com.zlo.mobile.core.model.ThreadGoalSetRequest
 import com.zlo.mobile.core.model.ThreadLineageResponse
+import com.zlo.mobile.core.model.ThreadMoveState
 import com.zlo.mobile.core.model.ThreadRouteResponse
 import com.zlo.mobile.core.model.ThreadStreamEvent
 import com.zlo.mobile.core.model.ThreadTasksResponse
@@ -51,8 +52,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * The network-backed [ZloRepository].
@@ -69,6 +72,7 @@ class RealZloRepository(
     private val connection: ActiveConnection,
     private val inboxCache: LocalInboxCache,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val mover: ThreadMover = ThreadMover(api, store),
 ) : ZloRepository {
 
     private val _inboxState = MutableStateFlow(InboxListResponse())
@@ -156,6 +160,52 @@ class RealZloRepository(
         }
         _pendingAgentRequests.value = emptyList()
         loadCacheAndRefresh(envId)
+    }
+
+    // ------------------------------------------------------------------ thread move
+
+    private val _threadMove = MutableStateFlow<ThreadMoveState?>(null)
+    override val threadMove: StateFlow<ThreadMoveState?> = _threadMove.asStateFlow()
+
+    override fun clearThreadMove() {
+        _threadMove.update { if (it is ThreadMoveState.Sending) it else null }
+    }
+
+    /**
+     * The source is the computer that is active now, held for the whole send: switching
+     * computers half way never redirects it.
+     */
+    override fun moveThread(threadId: String, title: String, toEnvironmentId: String) {
+        val to = store.environments.value.firstOrNull { it.environmentId == toEnvironmentId } ?: return
+        val sending = ThreadMoveState.Sending(threadId, title, to.environmentId, to.label)
+        val previous = _threadMove.value
+        if (previous is ThreadMoveState.Sending || !_threadMove.compareAndSet(previous, sending)) return
+        scope.launch {
+            _threadMove.value = try {
+                val from = connection.resolve()
+                if (from.environment.environmentId == to.environmentId) {
+                    throw ZloError.Refused("same_computer", "This thread is already on ${to.label}.")
+                }
+                val arrived = mover.move(
+                    source = from.target,
+                    from = ThreadMover.End(from.environment.environmentId, from.environment.label),
+                    target = mover.resolve(to),
+                    to = ThreadMover.End(to.environmentId, to.label),
+                    threadId = threadId,
+                )
+                refreshInbox()
+                ThreadMoveState.Arrived(threadId, title, to.environmentId, to.label, arrived)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val error = e as? ZloError ?: ZloErrors.from(e, to.label)
+                val why = when (error) {
+                    is ZloError.Refused, is ZloError.Unreachable -> error.message
+                    else -> "The thread could not be sent: ${error.message}"
+                }
+                ThreadMoveState.Failed(threadId, title, to.environmentId, to.label, why)
+            }
+        }
     }
 
     // ------------------------------------------------------------------ session & inbox

@@ -12,7 +12,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -21,6 +23,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.zlo.mobile.core.model.AppContainer
+import com.zlo.mobile.core.model.ThreadMoveState
 import com.zlo.mobile.core.ui.components.ZloBottomBar
 import com.zlo.mobile.core.ui.components.ZloTab
 import com.zlo.mobile.core.ui.theme.ZloTheme
@@ -37,6 +40,7 @@ import com.zlo.mobile.feature.inspector.ThreadInspectorSheet
 import com.zlo.mobile.feature.notify.MonitorSettingsScreen
 import com.zlo.mobile.feature.thread.ThreadScreen
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 private object Routes {
     const val CONNECT = "connect"
@@ -74,6 +78,27 @@ fun ZloAppRoot(
     var inspectorThreadId by remember { mutableStateOf<String?>(null) }
     var connectDeepLink by remember { mutableStateOf<String?>(null) }
     var connectStartScanner by remember { mutableStateOf(false) }
+
+    // A thread on another saved computer: that computer becomes the active one first.
+    val scope = rememberCoroutineScope()
+    fun openOnComputer(environmentId: String, threadId: String) {
+        scope.launch {
+            container.connectionStore.setActiveEnvironment(environmentId)
+            inspectorThreadId = null
+            navController.navigate(Routes.thread(threadId)) {
+                popUpTo(Routes.INBOX)
+                launchSingleTop = true
+            }
+        }
+    }
+
+    // "Continue on <computer>": once the thread is whole there, it opens there.
+    val threadMove by container.repository.threadMove.collectAsState()
+    LaunchedEffect(threadMove) {
+        val arrived = threadMove as? ThreadMoveState.Arrived ?: return@LaunchedEffect
+        container.repository.clearThreadMove()
+        openOnComputer(arrived.toEnvironmentId, arrived.arrivedThreadId)
+    }
 
     // If the user removes their last saved ZLO host, cleanly return to Connect.
     LaunchedEffect(hasEnvironment) {
@@ -244,6 +269,7 @@ fun ZloAppRoot(
                         onBack = { navController.popBackStack() },
                         onOpenThread = { tid -> navController.navigate(Routes.thread(tid)) },
                         onOpenInspector = { tid -> inspectorThreadId = tid },
+                        onOpenOnComputer = ::openOnComputer,
                     )
                 }
 
@@ -261,6 +287,14 @@ fun ZloAppRoot(
                         onOpenDevices = { navController.navigate(Routes.DEVICES) },
                     )
                 }
+            }
+            threadMove?.takeIf { it !is ThreadMoveState.Arrived }?.let { move ->
+                ThreadMoveBanner(
+                    move = move,
+                    onRetry = { container.repository.moveThread(move.threadId, move.title, move.toEnvironmentId) },
+                    onDismiss = { container.repository.clearThreadMove() },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
             }
         }
     }
