@@ -222,8 +222,12 @@ internal fun PairingSteps(
                 Help("${step.label} shows it in ZLO → Settings → Computers.")
                 Spacer(Modifier.height(20.dp))
                 OutlinedTextField(
-                    value = state.code,
+                    // The field holds only what the keyboard typed; the dashes are drawn by
+                    // PairingCodeDashes. Holding the dashed text moved the cursor behind each
+                    // inserted dash, so fast typing came out in the wrong order.
+                    value = state.code.filter { it != '-' },
                     onValueChange = vm::onCodeChange,
+                    visualTransformation = PairingCodeDashes,
                     modifier = Modifier.fillMaxWidth().focusRequester(requester),
                     singleLine = true,
                     placeholder = {

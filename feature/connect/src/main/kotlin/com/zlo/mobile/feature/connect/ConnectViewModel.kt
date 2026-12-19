@@ -277,7 +277,9 @@ class ConnectViewModel(
                         .onFailure { e -> fail(e, origin) }
                 }
                 .onFailure { e ->
-                    val declined = e is ZloError.Refused || e is ZloError.Unauthorized
+                    // NotFound: this address isn't the computer's Tailscale identity listener
+                    // (a LAN or loopback address), so one-click can't work here.
+                    val declined = e is ZloError.Refused || e is ZloError.Unauthorized || e is ZloError.NotFound
                     if (busy == ConnectBusy.PAIRING_TAILNET && declined && _state.value.supportsCode) {
                         // One-click was refused for this phone: ask for a code instead.
                         lastPairing = null

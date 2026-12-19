@@ -102,6 +102,20 @@ class ScanStepTest {
     }
 
     @Test
+    fun `an address without the Tailscale login asks for the code`() {
+        val pairing = FakePairing(
+            listOf(PairingMethod.TAILNET_IDENTITY, PairingMethod.ONE_TIME_CODE),
+            tailnetError = ZloError.NotFound("Not found"),
+        )
+        val vm = ConnectViewModel(pairing, FakeStore(), client)
+
+        vm.onAddressChange("studio-mac.tailabc123.ts.net")
+        vm.submitAddress()
+
+        assertEquals(ScanStep.NeedsCode("Studio Mac"), scanStepFor(vm.state.value))
+    }
+
+    @Test
     fun `a deep link waits for one confirm tap`() {
         val pairing = FakePairing(listOf(PairingMethod.TAILNET_IDENTITY, PairingMethod.ONE_TIME_CODE))
         val vm = ConnectViewModel(pairing, FakeStore(), client)
