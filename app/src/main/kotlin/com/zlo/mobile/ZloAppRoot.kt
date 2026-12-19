@@ -1,5 +1,10 @@
 package com.zlo.mobile
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -167,6 +172,12 @@ fun ZloAppRoot(
             NavHost(
                 navController = navController,
                 startDestination = initialStartDestination,
+                // Navigation's default is a 700 ms cross-fade, which makes every tap feel
+                // late. A short slide + fade lands the next screen within two frames' notice.
+                enterTransition = { fadeIn(tween(NAV_IN_MS)) + slideInHorizontally(tween(NAV_IN_MS)) { it / 10 } },
+                exitTransition = { fadeOut(tween(NAV_OUT_MS)) },
+                popEnterTransition = { fadeIn(tween(NAV_IN_MS)) },
+                popExitTransition = { fadeOut(tween(NAV_OUT_MS)) + slideOutHorizontally(tween(NAV_IN_MS)) { it / 10 } },
             ) {
                 composable(Routes.CONNECT) {
                     ConnectScreen(
@@ -346,3 +357,6 @@ fun ZloAppRoot(
         )
     }
 }
+
+private const val NAV_IN_MS = 160
+private const val NAV_OUT_MS = 90

@@ -56,7 +56,10 @@ class ThreadViewModelTest {
     }
 
     @Before
-    fun setUp() = Dispatchers.setMain(dispatcher)
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        TimelineMemory.clear()
+    }
 
     @After
     fun tearDown() = Dispatchers.resetMain()
@@ -132,5 +135,44 @@ class ThreadViewModelTest {
         assertEquals(0, out.first())
         assertEquals(19, out.last())
         assertTrue("expected coalescing, got ${out.size} emissions", out.size <= 4)
+    }
+
+    /** One slow read (here the goal) must not hold the transcript back. */
+    @Test
+    fun transcriptPaintsBeforeSlowReadsAnswer() = runTest(dispatcher) {
+        val fake = FakeZloRepository()
+        val repo = object : ZloRepository by fake {
+            override suspend fun getThreadGoal(threadId: String) =
+                fake.getThreadGoal(threadId).also { delay(30_000) }
+        }
+        val vm = ThreadViewModel(repo, "th-main-build")
+        runCurrent()
+        val state = vm.uiState.value
+        assertTrue("timeline should be on screen", state.data.loaded && state.data.messages.isNotEmpty())
+        vm.viewModelScope.cancel()
+    }
+
+    /** Reopening a thread shows its last transcript before any read answers. */
+    @Test
+    fun reopenedThreadPaintsFromMemoryBeforeTheNetwork() = runTest(dispatcher) {
+        val first = ThreadViewModel(CountingRepo(), "th-main-build")
+        runCurrent()
+        val shown = first.uiState.value.data.messages
+        assertTrue(shown.isNotEmpty())
+        first.viewModelScope.cancel()
+
+        val fake = FakeZloRepository()
+        val stalled = object : ZloRepository by fake {
+            override suspend fun fetchTimeline(threadId: String, limit: Int, cursor: String?): Result<TimelinePage> {
+                delay(30_000)
+                return fake.fetchTimeline(threadId, limit, cursor)
+            }
+        }
+        val again = ThreadViewModel(stalled, "th-main-build")
+        assertEquals(shown, again.uiState.value.data.messages)
+        runCurrent()
+        assertTrue("transcript drawn from memory", again.uiState.value.transcript.isNotEmpty())
+        assertTrue(again.uiState.value.data.loaded)
+        again.viewModelScope.cancel()
     }
 }

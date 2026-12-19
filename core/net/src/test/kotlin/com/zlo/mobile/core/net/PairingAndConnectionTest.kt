@@ -158,9 +158,9 @@ class PairingAndConnectionTest {
         server.enqueue(json(ZloApiClientTest.INBOX))
         val cache = LocalInboxCache(dir)
         val inbox = active.call { r ->
-            val (raw, decoded) = api.inboxRaw(r.target)
-            cache.writeRaw(envId, raw)
-            decoded
+            val read = api.inboxIfChanged(r.target, null)!!
+            cache.writeRaw(envId, read.raw)
+            read.inbox
         }.getOrThrow()
         assertEquals(2, inbox.rows.size)
         val live = store.connectionStatus.value as ConnectionStatus.Live
@@ -169,6 +169,33 @@ class PairingAndConnectionTest {
         assertEquals(inbox, cache.read(envId))
         assertEquals("Bearer icd_secret", server.let { it.takeRequest(); it.takeRequest() }.getHeader("Authorization"))
         assertEquals(InboxListResponse(), cache.read("missing") ?: InboxListResponse())
+    }
+
+    /** A route that never answers must not hold up one that does: routes are raced. */
+    @Test
+    fun deadFirstRouteDoesNotDelayTheLiveOne() = runBlocking {
+        val envId = "0f6c2d0e-3b0a-4a51-9b7e-6b1c8f1f2a10"
+        // Accepts the connection, never answers: the probe sits until its timeout.
+        val silent = java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())
+        try {
+            val dead = "http://127.0.0.1:${silent.localPort}"
+            store.saveEnvironment(
+                SavedEnvironment(
+                    envId,
+                    "Studio",
+                    listOf(SavedRoute(RouteKind.TAILNET, dead), SavedRoute(RouteKind.LOCAL_DEV, origin)),
+                ),
+                "icd_secret",
+            )
+            server.enqueue(json(ZloApiClientTest.DESCRIPTOR))
+            val started = System.nanoTime()
+            val resolved = active.resolve()
+            val tookMs = (System.nanoTime() - started) / 1_000_000
+            assertEquals(origin, resolved.target.baseUrl)
+            assertTrue("resolve waited on the dead route: ${tookMs}ms", tookMs < 2_000)
+        } finally {
+            silent.close()
+        }
     }
 
     @Test

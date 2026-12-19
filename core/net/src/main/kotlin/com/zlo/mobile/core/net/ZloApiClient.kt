@@ -146,10 +146,39 @@ class ZloApiClient(
     suspend fun inbox(t: ApiTarget): InboxListResponse =
         call(t, "GET", v2("inbox"), deserializer = InboxListResponse.serializer())
 
-    /** The raw inbox JSON (for the on-disk cache) plus its decoded form. */
-    suspend fun inboxRaw(t: ApiTarget): Pair<String, InboxListResponse> {
-        val element = callElement(t, "GET", v2("inbox"))
-        return element.toString() to decode(InboxListResponse.serializer(), element)
+    /** One inbox read: the raw JSON (for the on-disk cache), its decoded form, and its ETag. */
+    class InboxRead(val raw: String, val inbox: InboxListResponse, val etag: String?)
+
+    /**
+     * Reads the inbox, or returns null when the server says the caller already holds it
+     * (`304` for [ifNoneMatch]). Decodes straight from the text: no intermediate tree.
+     */
+    suspend fun inboxIfChanged(t: ApiTarget, ifNoneMatch: String?): InboxRead? {
+        val url = buildUrl(t.baseUrl, v2("inbox"))
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .header("Accept", "application/json")
+            .apply {
+                if (!t.token.isNullOrEmpty()) header("Authorization", "Bearer ${t.token}")
+                if (!ifNoneMatch.isNullOrEmpty()) header("If-None-Match", ifNoneMatch)
+            }
+            .build()
+        val (status, text, headers) = try {
+            http.newCall(request).await().use { response ->
+                Triple(response.code, response.body?.string().orEmpty(), response.headers)
+            }
+        } catch (e: Throwable) {
+            throw ZloErrors.from(e, url.host)
+        }
+        if (status == 304) return null
+        if (status !in 200..299) throw ZloErrors.fromStatus(status, text, headers["Retry-After"])
+        val inbox = try {
+            json.decodeFromString(InboxListResponse.serializer(), text)
+        } catch (e: Exception) {
+            throw ZloError.Decode("Unexpected response: ${e.message?.take(160)}", e)
+        }
+        return InboxRead(text, inbox, headers["ETag"])
     }
 
     suspend fun mutateInbox(t: ApiTarget, threadId: String, action: InboxAction, until: Long?): InboxListResponse =

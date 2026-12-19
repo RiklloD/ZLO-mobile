@@ -26,8 +26,8 @@ android {
         applicationId = "com.zlo.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.6.0"
+        versionCode = 8
+        versionName = "0.7.0"
     }
 
     signingConfigs {
@@ -44,7 +44,10 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
-            isMinifyEnabled = false
+            // R8 makes Compose several times faster than an unshrunk build
+            // (inlined lambdas, removed debug paths, AOT-friendly dex).
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -84,6 +87,9 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.coroutines.android)
+    // Installs the baseline profiles Compose and the other AndroidX libraries ship,
+    // so first launch and first scroll run precompiled code instead of the interpreter.
+    implementation(libs.androidx.profileinstaller)
 
     testImplementation(libs.junit)
 }

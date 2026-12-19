@@ -4,9 +4,11 @@ import com.zlo.mobile.core.model.ConnectionStatus
 import com.zlo.mobile.core.model.SavedEnvironment
 import com.zlo.mobile.core.model.ZLO_PROTOCOL_VERSION
 import com.zlo.mobile.core.model.ZloError
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import com.zlo.mobile.core.model.EnvironmentDescriptor
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.cancellation.CancellationException
@@ -58,82 +60,83 @@ class ActiveConnection(
         val token = store.getToken(env.environmentId)
             ?: throw ZloError.Unauthorized("No device token is saved for ${env.label}. Pair it again.")
         store.setStatus(ConnectionStatus.Connecting(env.label))
-        var lastError: ZloError = ZloError.Unreachable(env.label)
-        val tried = mutableSetOf<String>()
-        for (route in env.routes.sortedBy { it.kind.ordinal }) {
-            tried += route.url
-            val matched = tryRoute(env, route.url, token) { lastError = it }
-            if (matched != null) return matched
+        // Every saved route is asked at once and the first verified answer wins, so an
+        // unreachable route (Wi-Fi address off-network, a stale port) no longer costs its
+        // whole timeout before the next one is tried.
+        val saved = env.routes.sortedBy { it.kind.ordinal }.map { it.url }.distinct()
+        val first = race(env, saved)
+        first.winner?.let { (url, descriptor) -> return commit(env, url, descriptor, token) }
+        first.mismatch?.let { mismatch ->
+            store.setStatus(ConnectionStatus.Error(env, mismatch.message))
+            throw mismatch
         }
         // If every saved route failed (e.g. ZLO moved from :443 to :8443 on Tailscale),
         // probe common alternate ports on the same host(s) in parallel, strictly requiring
         // matching `environment_id` before any token is ever sent.
-        val fallbackCandidates = PortProber.fallbackOriginsForSaved(env.routes).filterNot { it in tried }
+        val fallbackCandidates = PortProber.fallbackOriginsForSaved(env.routes).filterNot { it in saved }
         if (fallbackCandidates.isNotEmpty()) {
-            val found = probeFirstMatchingEnvironment(env, fallbackCandidates, token)
-            if (found != null) return found
+            race(env, fallbackCandidates).winner?.let { (url, descriptor) ->
+                return commit(env, url, descriptor, token)
+            }
         }
+        val lastError = first.lastError ?: ZloError.Unreachable(env.label)
         store.setStatus(ConnectionStatus.Error(env, lastError.message))
         throw lastError
     }
 
-    private suspend fun tryRoute(
-        env: SavedEnvironment,
-        routeUrl: String,
-        token: String,
-        onError: (ZloError) -> Unit,
-    ): Resolved? {
-        return try {
-            val descriptor = api.fetchDescriptor(routeUrl, probeTimeoutMillis)
-            if (descriptor.protocolVersion != ZLO_PROTOCOL_VERSION) {
-                throw ZloError.ProtocolMismatch(ZLO_PROTOCOL_VERSION, descriptor.protocolVersion)
+    private class RaceResult(
+        val winner: Pair<String, EnvironmentDescriptor>?,
+        val mismatch: ZloError.ProtocolMismatch?,
+        val lastError: ZloError?,
+    )
+
+    /**
+     * Fetches the descriptor of every [urls] concurrently (no token is sent) and returns the
+     * first whose protocol and `environment_id` match [env]; the rest are cancelled.
+     */
+    private suspend fun race(env: SavedEnvironment, urls: List<String>): RaceResult = coroutineScope {
+        val winner = CompletableDeferred<Pair<String, EnvironmentDescriptor>?>()
+        var mismatch: ZloError.ProtocolMismatch? = null
+        var lastError: ZloError? = null
+        val errorsLock = Any()
+        val probes = urls.map { url ->
+            launch {
+                try {
+                    val descriptor = api.fetchDescriptor(url, probeTimeoutMillis)
+                    when {
+                        descriptor.protocolVersion != ZLO_PROTOCOL_VERSION -> synchronized(errorsLock) {
+                            mismatch = mismatch ?: ZloError.ProtocolMismatch(ZLO_PROTOCOL_VERSION, descriptor.protocolVersion)
+                        }
+                        descriptor.environmentId != env.environmentId -> synchronized(errorsLock) {
+                            lastError = ZloError.DifferentMachine(env.label, descriptor.label.ifBlank { descriptor.environmentId })
+                        }
+                        else -> winner.complete(url to descriptor)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: ZloError) {
+                    synchronized(errorsLock) { if (lastError !is ZloError.DifferentMachine) lastError = e }
+                } catch (e: Exception) {
+                    synchronized(errorsLock) {
+                        if (lastError == null) lastError = ZloErrors.from(e, env.label)
+                    }
+                }
             }
-            if (descriptor.environmentId != env.environmentId) {
-                onError(ZloError.DifferentMachine(env.label, descriptor.label.ifBlank { descriptor.environmentId }))
-                return null
-            }
-            val mergedRoutes = RealPairingService.mergeRoutes(env.routes, routeUrl, descriptor)
-            store.updateEnvironment(env.environmentId) {
-                it.copy(
-                    label = descriptor.label.ifBlank { it.label },
-                    routes = mergedRoutes,
-                    serverVersion = descriptor.serverVersion.ifBlank { it.serverVersion },
-                    lastConnectedAt = now(),
-                )
-            }
-            val fresh = store.activeEnvironment ?: env.copy(routes = mergedRoutes)
-            store.setStatus(ConnectionStatus.Live(fresh, routeUrl))
-            Resolved(fresh, ApiTarget(routeUrl, token))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: ZloError.ProtocolMismatch) {
-            store.setStatus(ConnectionStatus.Error(env, e.message))
-            throw e
-        } catch (e: ZloError) {
-            onError(e)
-            null
         }
+        val allDone = launch { probes.joinAll(); winner.complete(null) }
+        val won = winner.await()
+        probes.forEach { it.cancel() }
+        allDone.cancel()
+        synchronized(errorsLock) { RaceResult(won, mismatch, lastError) }
     }
 
-    private suspend fun probeFirstMatchingEnvironment(
+    private suspend fun commit(
         env: SavedEnvironment,
-        candidates: List<String>,
+        routeUrl: String,
+        descriptor: EnvironmentDescriptor,
         token: String,
-    ): Resolved? = coroutineScope {
-        val results = candidates.map { url ->
-            async {
-                runCatching {
-                    val d = api.fetchDescriptor(url, probeTimeoutMillis)
-                    if (d.protocolVersion == ZLO_PROTOCOL_VERSION && d.environmentId == env.environmentId) {
-                        url to d
-                    } else {
-                        null
-                    }
-                }.getOrNull()
-            }
-        }.awaitAll().filterNotNull()
-        val (matchedUrl, descriptor) = results.firstOrNull() ?: return@coroutineScope null
-        val mergedRoutes = RealPairingService.mergeRoutes(env.routes, matchedUrl, descriptor)
+    ): Resolved {
+        val mergedRoutes = RealPairingService.mergeRoutes(env.routes, routeUrl, descriptor)
         store.updateEnvironment(env.environmentId) {
             it.copy(
                 label = descriptor.label.ifBlank { it.label },
@@ -143,8 +146,8 @@ class ActiveConnection(
             )
         }
         val fresh = store.activeEnvironment ?: env.copy(routes = mergedRoutes)
-        store.setStatus(ConnectionStatus.Live(fresh, matchedUrl))
-        Resolved(fresh, ApiTarget(matchedUrl, token))
+        store.setStatus(ConnectionStatus.Live(fresh, routeUrl))
+        return Resolved(fresh, ApiTarget(routeUrl, token))
     }
 
     /** Runs [block] on the resolved target, keeping [ConnectionStatus] honest. */

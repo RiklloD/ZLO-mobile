@@ -107,11 +107,24 @@ class RealZloRepository(
 
     private fun nextInboxTicket(): Long = synchronized(inboxLock) { ++inboxTickets }
 
-    private fun applyServerInbox(ticket: Long, environmentId: String, inbox: InboxListResponse): Boolean =
+    /**
+     * The server's ETag for exactly the list in [_inboxState], or null when what we hold
+     * came from anywhere else (a mutation answer, a local delete, the disk cache). Only a
+     * GET that we applied sets it, so a `304` can never stand in for a list we don't hold.
+     */
+    private var inboxEtag: String? = null
+
+    private fun applyServerInbox(
+        ticket: Long,
+        environmentId: String,
+        inbox: InboxListResponse,
+        etag: String? = null,
+    ): Boolean =
         synchronized(inboxLock) {
             if (store.activeEnvironmentId.value != environmentId || ticket <= inboxApplied) return false
             inboxApplied = ticket
             serverAnswered = true
+            inboxEtag = etag
             _inboxState.value = inbox
             true
         }
@@ -155,6 +168,7 @@ class RealZloRepository(
         _cachedInboxLoaded.value = false
         synchronized(inboxLock) {
             serverAnswered = false
+            inboxEtag = null
             inboxApplied = inboxTickets
             _inboxState.value = InboxListResponse()
         }
@@ -218,11 +232,17 @@ class RealZloRepository(
 
     override suspend fun refreshInbox(): Result<InboxListResponse> = connection.call { r ->
         val ticket = nextInboxTicket()
-        val (raw, inbox) = api.inboxRaw(r.target)
-        if (applyServerInbox(ticket, r.environment.environmentId, inbox)) {
-            inboxCache.writeRaw(r.environment.environmentId, raw)
+        val held = synchronized(inboxLock) { inboxEtag }
+        val read = api.inboxIfChanged(r.target, held)
+        if (read == null) {
+            // 304: the server still has exactly the list we hold. Nothing to parse or draw.
+            _inboxState.value
+        } else {
+            if (applyServerInbox(ticket, r.environment.environmentId, read.inbox, read.etag)) {
+                inboxCache.writeRaw(r.environment.environmentId, read.raw)
+            }
+            read.inbox
         }
-        inbox
     }
 
     override suspend fun mutateInbox(threadId: String, action: InboxAction, until: Long?): Result<InboxListResponse> =

@@ -35,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -63,6 +64,8 @@ data class ThreadData(
     val loadingOlder: Boolean = false,
     val route: ThreadRouteResponse? = null,
     val queue: QueueDoc = QueueDoc(),
+    /** True once [queue] holds a server answer: until then the inbox row says whether it runs. */
+    val queueLoaded: Boolean = false,
     val tasks: List<TaskView> = emptyList(),
     val goal: GoalRecord? = null,
     val lineage: ThreadLineageResponse? = null,
@@ -118,7 +121,7 @@ data class ThreadUiState(
     /** Queue state wins once loaded; the inbox row only bridges the first paint. */
     val isRunning: Boolean
         get() = data.queue.running || live.isActive ||
-            (!data.loaded && inboxRow?.status == com.zlo.mobile.core.model.InboxStatus.WORKING)
+            (!data.queueLoaded && inboxRow?.status == com.zlo.mobile.core.model.InboxStatus.WORKING)
     val activeRunId: String? get() = data.queue.activeRunId ?: live.turnRunId?.takeIf { live.isActive }
     val runningSince: Long? get() = inboxRow?.workingSince ?: ephemeral.runObservedSince
     val queuedCount: Int get() = data.queue.items.size
@@ -149,7 +152,18 @@ class ThreadViewModel(
 ) : ViewModel() {
 
     private val markdownCache = MarkdownBlockCache()
-    private val data = MutableStateFlow(ThreadData())
+    // Reopening a thread paints its last transcript at once; loadAll() then refreshes it.
+    private val data = MutableStateFlow(
+        TimelineMemory.get(threadId)?.let { snap ->
+            ThreadData(
+                loaded = true,
+                title = snap.title,
+                messages = snap.messages,
+                steerMarks = snap.steerMarks,
+                olderCursor = snap.olderCursor,
+            )
+        } ?: ThreadData(),
+    )
     private val live = MutableStateFlow(LiveTurnState())
     private val streamStatus = MutableStateFlow(StreamStatus.CONNECTING)
     private val foreground = MutableStateFlow(false)
@@ -230,9 +244,10 @@ class ThreadViewModel(
             parent = parent,
             ephemeral = eph,
         )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, ThreadUiState(threadId))
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ThreadUiState(threadId, data = data.value))
 
     init {
+        viewModelScope.launch { data.collect { TimelineMemory.put(threadId, it) } }
         viewModelScope.launch { repository.mutateInbox(threadId, InboxAction.VISIT) }
         viewModelScope.launch { loadAll() }
         viewModelScope.launch { repository.listCommands().onSuccess { r -> data.update { it.copy(commands = r.commands) } } }
@@ -284,41 +299,38 @@ class ThreadViewModel(
 
     // ------------------------------------------------------------ loading
 
-    private suspend fun loadAll() {
-        val scope = viewModelScope
-        val timeline = scope.async { repository.fetchTimeline(threadId) }
-        val route = scope.async { repository.getThreadRoute(threadId) }
-        val queue = scope.async { repository.getThreadQueue(threadId) }
-        val tasks = scope.async { repository.getThreadTasks(threadId) }
-        val goal = scope.async { repository.getThreadGoal(threadId) }
-        val requests = scope.async { repository.refreshAgentRequests() }
-        val lineage = scope.async { repository.getThreadLineage(threadId) }
-
-        val page = timeline.await()
-        val routeR = route.await()
-        val queueR = queue.await()
-        val tasksR = tasks.await()
-        val goalR = goal.await()
-        requests.await()
-        val lineageR = lineage.await()
-
-        data.update { d ->
-            d.copy(
-                loaded = true,
-                title = page.getOrNull()?.thread?.displayTitle ?: d.title,
-                messages = page.getOrNull()?.let { TranscriptReducer.mergeMessages(d.messages, it.messages) } ?: d.messages,
-                steerMarks = page.getOrNull()?.steerMarks ?: d.steerMarks,
-                olderCursor = page.getOrNull()?.nextCursor ?: d.olderCursor,
-                route = routeR.getOrNull() ?: d.route,
-                providers = routeR.getOrNull()?.providers?.takeIf { it.isNotEmpty() } ?: d.providers,
-                queue = queueR.getOrNull() ?: d.queue,
-                tasks = tasksR.getOrNull()?.tasks ?: d.tasks,
-                goal = goalR.getOrNull()?.goal ?: d.goal,
-                lineage = lineageR.getOrNull() ?: d.lineage,
-                loadError = page.exceptionOrNull()?.let(::describe),
-            )
+    /**
+     * Every read starts at once and lands on screen the moment it answers: the transcript
+     * never waits for the goal, lineage or route.
+     */
+    private suspend fun loadAll() = coroutineScope {
+        launch {
+            val page = repository.fetchTimeline(threadId)
+            data.update { d ->
+                d.copy(
+                    loaded = true,
+                    title = page.getOrNull()?.thread?.displayTitle ?: d.title,
+                    messages = page.getOrNull()?.let { TranscriptReducer.mergeMessages(d.messages, it.messages) } ?: d.messages,
+                    steerMarks = page.getOrNull()?.steerMarks ?: d.steerMarks,
+                    olderCursor = page.getOrNull()?.nextCursor ?: d.olderCursor,
+                    loadError = page.exceptionOrNull()?.let(::describe),
+                )
+            }
+            afterTimelineRefresh()
         }
-        afterTimelineRefresh()
+        launch {
+            repository.getThreadRoute(threadId).onSuccess { r ->
+                data.update { d -> d.copy(route = r, providers = r.providers.takeIf { it.isNotEmpty() } ?: d.providers) }
+            }
+        }
+        launch {
+            repository.getThreadQueue(threadId).onSuccess { q -> data.update { it.copy(queue = q, queueLoaded = true) } }
+            afterTimelineRefresh()
+        }
+        launch { repository.getThreadTasks(threadId).onSuccess { r -> data.update { it.copy(tasks = r.tasks) } } }
+        launch { repository.getThreadGoal(threadId).onSuccess { r -> data.update { it.copy(goal = r.goal ?: it.goal) } } }
+        launch { repository.refreshAgentRequests() }
+        launch { repository.getThreadLineage(threadId).onSuccess { r -> data.update { it.copy(lineage = r) } } }
     }
 
     /** Timeline + queue + tasks (+ agent requests): the polling / refetch unit. */
@@ -341,6 +353,7 @@ class ThreadViewModel(
                 // Keep the cursor of the oldest page we hold; only adopt a fresh one before any history load.
                 olderCursor = if (d.messages.isEmpty()) page.getOrNull()?.nextCursor else d.olderCursor,
                 queue = queueR.getOrNull() ?: d.queue,
+                queueLoaded = d.queueLoaded || queueR.isSuccess,
                 tasks = tasksR.getOrNull()?.tasks ?: d.tasks,
                 loadError = if (page.isSuccess) null else d.loadError,
             )

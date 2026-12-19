@@ -3,6 +3,8 @@ package com.zlo.mobile.core.net
 import com.zlo.mobile.core.model.ZloError
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -83,6 +85,12 @@ object ZloHttp {
 
     fun baseClient(confirmedInsecureHosts: () -> Set<String>): OkHttpClient =
         OkHttpClient.Builder()
+            // Opening a thread fires ~9 reads at once, plus two SSE streams on the same
+            // host. OkHttp's default of 5 per host made half of them queue behind the rest.
+            .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16; maxRequests = 32 })
+            // Keep warm sockets around: a new TLS handshake over a relayed tailnet costs
+            // several round trips.
+            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

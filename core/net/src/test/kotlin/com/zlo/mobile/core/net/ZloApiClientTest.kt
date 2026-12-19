@@ -125,8 +125,9 @@ class ZloApiClientTest {
     fun inboxDecodesRowsAndMutationPostsAction() = runBlocking {
         server.enqueue(json(INBOX))
         server.enqueue(json(INBOX))
-        val (raw, inbox) = api.inboxRaw(target)
-        assertTrue(raw.contains("th-1"))
+        val read = api.inboxIfChanged(target, null)!!
+        val inbox = read.inbox
+        assertTrue(read.raw.contains("th-1"))
         assertEquals(2, inbox.rows.size)
         assertEquals(InboxStatus.NEEDS_INPUT, inbox.rows[0].status)
         assertEquals("th-0", inbox.rows[1].parentThreadId)
@@ -139,6 +140,17 @@ class ZloApiClientTest {
         val body = mutate.jsonBody()
         assertEquals("snooze", body["action"]!!.jsonPrimitive.content)
         assertEquals("1700000000000", body["until"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun inboxSendsHeldEtagAndTreats304AsUnchanged() = runBlocking {
+        server.enqueue(json(INBOX).setHeader("ETag", "\"sha256-abc\""))
+        server.enqueue(MockResponse().setResponseCode(304).setHeader("ETag", "\"sha256-abc\""))
+        val first = api.inboxIfChanged(target, null)!!
+        assertEquals("\"sha256-abc\"", first.etag)
+        assertEquals(null, server.takeRequest().getHeader("If-None-Match"))
+        assertEquals(null, api.inboxIfChanged(target, first.etag))
+        assertEquals("\"sha256-abc\"", server.takeRequest().getHeader("If-None-Match"))
     }
 
     @Test
