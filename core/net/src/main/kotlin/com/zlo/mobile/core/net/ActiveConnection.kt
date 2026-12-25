@@ -6,6 +6,8 @@ import com.zlo.mobile.core.model.ZLO_PROTOCOL_VERSION
 import com.zlo.mobile.core.model.ZloError
 import com.zlo.mobile.core.model.EnvironmentDescriptor
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -22,7 +24,7 @@ import kotlin.coroutines.cancellation.CancellationException
  * (`session_channel_extension_id`) is cached per resolved connection.
  */
 class ActiveConnection(
-    private val store: DataStoreConnectionStore,
+    private val store: SavedConnectionStore,
     private val api: ZloApiClient,
     private val probeTimeoutMillis: Long = 4_000L,
     private val now: () -> Long = { System.currentTimeMillis() },
@@ -151,9 +153,10 @@ class ActiveConnection(
     }
 
     /** Runs [block] on the resolved target, keeping [ConnectionStatus] honest. */
-    suspend fun <T> call(block: suspend (Resolved) -> T): Result<T> {
+    /** Off the UI thread, wherever it is called from: an answer can be half a megabyte to read. */
+    suspend fun <T> call(block: suspend (Resolved) -> T): Result<T> = withContext(Dispatchers.Default) {
         var env: SavedEnvironment? = null
-        return try {
+        try {
             val r = resolve()
             env = r.environment
             val value = block(r)

@@ -1,5 +1,7 @@
 package com.zlo.mobile.feature.connect
 
+import com.zlo.mobile.core.ui.kit.*
+import com.zlo.mobile.core.ui.theme.GeistMono
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -15,23 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,7 +49,6 @@ import java.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DevicesScreenImpl(
     container: AppContainer,
@@ -101,18 +85,17 @@ internal fun DevicesScreenImpl(
     }
 
     Scaffold(
-        containerColor = colors.surfaceCanvas,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             ZloTopBar("Paired devices", onBack = onBack) {
                 IconButton(onClick = { refreshTick++ }, enabled = !loading) {
-                    Icon(Icons.Rounded.Refresh, "Refresh")
+                    Icon(Glyph.Refresh, "Refresh")
                 }
             }
         },
-    ) { padding ->
+    ) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -133,7 +116,7 @@ internal fun DevicesScreenImpl(
                 }
                 list == null && loadError != null -> Unit
                 list.isNullOrEmpty() -> item {
-                    Text("No paired devices to show.", color = colors.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                    Text("No paired devices to show.", color = colors.textSecondary, style = ZloTheme.type.bodyMedium)
                 }
                 else -> items(list, key = { it.deviceId }) { device ->
                     DeviceRow(device = device, onRevoke = { pendingRevoke = device })
@@ -150,14 +133,14 @@ internal fun DevicesScreenImpl(
                         scope.launch {
                             pairing.mintPairingCode()
                                 .onSuccess { issued = it }
-                                .onFailure { snackbar.showSnackbar(ConnectViewModel.errorUi(it, origin).message) }
+                                .onFailure { snackbar.show(ConnectViewModel.errorUi(it, origin).message) }
                             minting = false
                         }
                     },
                     onCopy = { text, what ->
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(ClipData.newPlainText(what, text))
-                        scope.launch { snackbar.showSnackbar("$what copied") }
+                        scope.launch { snackbar.show("$what copied") }
                     },
                 )
             }
@@ -178,9 +161,9 @@ internal fun DevicesScreenImpl(
                         pairing.revokeDevice(device.deviceId)
                             .onSuccess {
                                 devices = devices?.filterNot { it.deviceId == device.deviceId }
-                                snackbar.showSnackbar("${device.label} revoked")
+                                snackbar.show("${device.label} revoked")
                             }
-                            .onFailure { snackbar.showSnackbar(ConnectViewModel.errorUi(it, origin).message) }
+                            .onFailure { snackbar.show(ConnectViewModel.errorUi(it, origin).message) }
                     }
                 }) { Text("Revoke", color = colors.statusFailed) }
             },
@@ -199,16 +182,16 @@ private fun DeviceRow(device: DeviceRecord, onRevoke: () -> Unit) {
     ) {
         val mobile = device.os.contains("android", true) || device.os.contains("ios", true)
         Icon(
-            if (mobile) Icons.Rounded.PhoneAndroid else Icons.Rounded.Computer,
-            contentDescription = null,
-            tint = if (device.current) MaterialTheme.colorScheme.primary else colors.textSecondary,
+            if (mobile) Glyph.Phone else Glyph.Computer,
+            description = null,
+            tint = if (device.current) ZloTheme.colors.textPrimary else colors.textSecondary,
         )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(device.label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(device.label, style = ZloTheme.type.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val seen = relativeIso(device.lastSeenAt)?.let { "Last seen $it" } ?: relativeIso(device.createdAt)?.let { "Paired $it" }
             val detail = listOfNotNull(if (device.current) "This device" else null,
                 device.os.takeIf { it.isNotBlank() }, if (device.current) null else seen).joinToString(" · ")
-            if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            if (detail.isNotBlank()) Text(detail, style = ZloTheme.type.bodySmall, color = colors.textSecondary)
         }
         if (!device.current) {
             TextButton(onClick = onRevoke) { Text("Revoke", color = colors.statusFailed) }
@@ -226,11 +209,11 @@ private fun PairingCodeCard(
 ) {
     val colors = ZloTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Pair another device", style = MaterialTheme.typography.titleMedium)
+        Text("Pair another device", style = ZloTheme.type.titleMedium)
         if (issued == null) {
             Text(
                 "Enter the code on the new device within 5 minutes. Only share it with someone you trust.",
-                style = MaterialTheme.typography.bodyMedium,
+                style = ZloTheme.type.bodyMedium,
                 color = colors.textSecondary,
             )
         } else {
@@ -245,26 +228,23 @@ private fun PairingCodeCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     issued.code,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 20.sp,
-                    letterSpacing = 1.sp,
+                    style = ZloTheme.type.titleLarge.copy(fontFamily = GeistMono, letterSpacing = 1.sp),
                     color = if (expired) colors.textSecondary else colors.textPrimary,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { onCopy(issued.code, "Code") }, enabled = !expired) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy code")
+                    Icon(Glyph.Copy, description = "Copy code")
                 }
             }
             Text(
                 if (expired) "Expired — make a new one." else "Expires in ${remaining / 60}:${(remaining % 60).toString().padStart(2, '0')}",
-                style = MaterialTheme.typography.labelMedium,
+                style = ZloTheme.type.labelMedium,
                 color = if (expired) colors.statusFailed else colors.statusNeedsInput,
             )
             if (origin != null && !expired) {
                 val link = "${origin.trimEnd('/')}/pair#code=${issued.code}"
                 TextButton(onClick = { onCopy(link, "Pairing link") }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.Link, null)
+                    Icon(Glyph.Link, null)
                     Spacer(Modifier.width(8.dp))
                     Text("Copy pairing link")
                 }

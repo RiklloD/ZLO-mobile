@@ -1,9 +1,5 @@
 package com.zlo.mobile.core.net
 
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
 import com.zlo.mobile.core.model.ConnectionStatus
 import com.zlo.mobile.core.model.ConnectionStore
 import com.zlo.mobile.core.model.SavedEnvironment
@@ -14,26 +10,21 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.serialization.builtins.ListSerializer
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Saved environments + active id in DataStore Preferences; device tokens via [SecureTokenStore].
- *
- * [initial] is read once at construction (a few hundred bytes) so the first frame already
- * knows whether to show Connect or the Inbox.
+ * Saved environments + active id in [PrefsFile]; device tokens via [SecureTokenStore].
  */
-class DataStoreConnectionStore(
-    private val dataStore: DataStore<Preferences>,
+class SavedConnectionStore(
+    private val prefs: PrefsFile,
     private val tokens: SecureTokenStore,
-    initial: Preferences?,
 ) : ConnectionStore {
-    private val _environments = MutableStateFlow(initial?.let(::decodeEnvironments).orEmpty())
+    private val _environments = MutableStateFlow(decodeEnvironments(prefs))
     override val environments: StateFlow<List<SavedEnvironment>> = _environments.asStateFlow()
 
     private val _activeEnvironmentId = MutableStateFlow(
-        initial?.get(ACTIVE_KEY)?.takeIf { id -> _environments.value.any { it.environmentId == id } }
+        prefs.string(ACTIVE_KEY)?.takeIf { id -> _environments.value.any { it.environmentId == id } }
             ?: _environments.value.firstOrNull()?.environmentId,
     )
     override val activeEnvironmentId: StateFlow<String?> = _activeEnvironmentId.asStateFlow()
@@ -115,29 +106,23 @@ class DataStoreConnectionStore(
         if (list != _environments.value) persist(list, _activeEnvironmentId.value)
     }
 
-    suspend fun reload() {
-        val prefs = dataStore.data.first()
-        _environments.value = decodeEnvironments(prefs)
-        _activeEnvironmentId.value = prefs[ACTIVE_KEY] ?: _environments.value.firstOrNull()?.environmentId
-    }
-
     private suspend fun persist(list: List<SavedEnvironment>, activeId: String?) {
         val encoded = ZloJson.instance.encodeToString(LIST_SERIALIZER, list)
-        dataStore.edit { prefs ->
-            prefs[ENVIRONMENTS_KEY] = encoded
-            if (activeId != null) prefs[ACTIVE_KEY] = activeId else prefs.remove(ACTIVE_KEY)
+        prefs.edit {
+            it[ENVIRONMENTS_KEY] = encoded
+            it[ACTIVE_KEY] = activeId
         }
         _environments.value = list
         _activeEnvironmentId.value = activeId
     }
 
     companion object {
-        private val ENVIRONMENTS_KEY = stringPreferencesKey("saved_environments_v1")
-        private val ACTIVE_KEY = stringPreferencesKey("active_environment_id")
+        private val ENVIRONMENTS_KEY = "saved_environments_v1"
+        private val ACTIVE_KEY = "active_environment_id"
         private val LIST_SERIALIZER = ListSerializer(SavedEnvironment.serializer())
 
-        fun decodeEnvironments(prefs: Preferences): List<SavedEnvironment> {
-            val raw = prefs[ENVIRONMENTS_KEY] ?: return emptyList()
+        fun decodeEnvironments(prefs: PrefsFile): List<SavedEnvironment> {
+            val raw = prefs.string(ENVIRONMENTS_KEY) ?: return emptyList()
             return runCatching { ZloJson.instance.decodeFromString(LIST_SERIALIZER, raw) }.getOrDefault(emptyList())
         }
     }

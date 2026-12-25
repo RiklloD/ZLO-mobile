@@ -26,21 +26,20 @@ Each name below is a PNG stem in `build/screens/`.
 `MissionScreens` press the real controls through the app's root and check what is sent.
 Run both classes with `--tests '*Screens'`, or only those with `--tests '*MissionScreens'`.
 
-- Garden — `garden`, `garden-light`, `garden-small` (320 dp, type at 130 %), `garden-loading`, `garden-offline`, `garden-stale`, `garden-empty`
-- Desk — `desk`, `desk-light`, `desk-small`, `desk-below`, `desk-answered`, `desk-own-words`
-- Project and profile — `project-working`, `project-done`, `project-goes-on`, `project-settled`, `planet`, `planet-below`, `planet-start`
-- History and Nova — `history`, `history-search`, `nova-proposes`, `nova-conversation`
-- Computers from before Mission Control — `older-computer`, `switched-to-older`; every `inbox*` and `profile*` scene below
-- Pairing and hosts — `connect`, `connect-progress`, `computers`, `devices`, `monitor-settings`
+- Home with projects — `home`, `home-light`, `home-small` (320 dp, type at 130 %), `home-below`, `home-tasks`, `home-stale`, `home-answered`, `home-own-words`, `back-keeps-place`
+- Projects and profiles — `project-thread`, `settled`, `profiles-mission`, `profile-mission`, `profile-mission-below`, `profile-start`
+- Nova and starting — `start`, `start-nova`, `nova-proposes`, `nova-conversation`
+- Computers from before Mission Control — `older-computer`; every `inbox*` and `profile*` scene below
+- Pairing and hosts — `connect`, `connect-progress`, `connect-link`, `computers`, `devices`, `monitor-settings`
 - Home — `inbox`, `inbox-light`, `inbox-empty`, `profiles`, `profile-detail`, `search`
-- Shelves — `inbox-working-open`, `inbox-working`, `inbox-snoozed`, `inbox-settled`, `inbox-settled-long`
-- Thread — `thread`, `thread-light`, `thread-approval`, `thread-failed`, `composer-keyboard`, `thread-selected`
+- Shelves — `inbox-working`, `inbox-snoozed`, `inbox-settled`, `inbox-settled-long`
+- Thread — `thread`, `thread-light`, `thread-approval`, `thread-question`, `thread-secret`, `thread-failed`, `composer-keyboard`, `thread-selected`
 - Continue on another computer — `inbox-continue-on`, `inbox-move-sending`, `inbox-move-failed`, `thread-moved`
 - Draft and models — `new-thread`, `new-thread-selected`, `picker`, `picker-light`, `picker-search`
 - Inspector — `inspector-subagents`, `inspector-queue`, `inspector-git`
 - Components — `gallery`, `gallery-sheet`
 
-Add a test to `app/src/screens/kotlin/Screens.kt`, or to `MissionScreens.kt` for the garden. Use a fresh fake container per test,
+Add a test to `app/src/screens/kotlin/Screens.kt`, or to `MissionScreens.kt` for a computer with Mission Control. Use a fresh fake container per test,
 call the production entry point and drive actions through Compose semantics in `interact`.
 Use `settle()` between navigation and the next interaction. Extend `FakeZloRepository`
 with synthetic data for new states. The scene name becomes the filename.
@@ -53,14 +52,16 @@ with synthetic data for new states. The scene name becomes the filename.
 
 ## Mission Control on a phone
 
-The rules follow the desktop's garden (`tools/ironclaw_blood/app/mission` in ZLO). The logic is in
-`feature/inbox/.../mission/Garden.kt`, without Compose and tested by itself.
+The phone is an inbox, not a map. The desktop's planets were tried here in 0.8.0 and taken out again:
+a phone is opened to see what came in and answer it. The projects are the same ones, as rows. The logic is in
+`feature/inbox/.../mission/Home.kt` and `Work.kt`, without Compose and tested by itself.
 
-- Four places — Garden, Desk, History, Computers. A computer without `/mission/map` (404) keeps Inbox, Profiles, Computers.
-- A planet is a profile. The moons on its ring are its projects; each notch outside is a project settled in the last 14 days, today's at the top.
-- Signs, strongest first — asks (ember, ringed), broken (red cross), news (filled), working (amber arc), still (hollow). Each has a shape of its own and is said in words beside it.
-- A project says one thing — what it asks, else what it does, else what came of it.
-- Planets keep the computer's order. Only profiles without projects move, to Quiet.
+- Three tabs — Inbox, Profiles, Computers. The inbox has four shelves: Inbox, Working, Snoozed, Settled. Nothing else is a place.
+- The inbox is in the order of what it needs — decisions first with their answers in the row, then new results, then the rest.
+- A project is a row and its conversation. It says one thing — what it asks, else what it does, else what came of it.
+- Settled holds the history, by day, with what came of each project.
+- Marks, strongest first — asks (ember), broken (red), news (green tick), working, still. Each has a shape of its own and is said in words for a screen reader.
+- A computer without `/mission/map` (404) has the same three tabs with plain conversations.
 - Answers — on an approval, sign-in, secret or link every answer has the same weight and nothing is suggested. Only a question, failed check or stopped turn shows a recommendation. The request is shown in full, or its conversation is where it is answered.
 - An answer is out of sight at once and comes back with the reason if it didn't get through. A map kept from before can be read, not answered.
 - Every change names the computer it was made on. If another one is active by then it is refused, not sent.
@@ -69,7 +70,7 @@ The rules follow the desktop's garden (`tools/ironclaw_blood/app/mission` in ZLO
 
 ## Tokens
 
-Use `ZloMobileTheme`, `ZloTheme.colors` and `MaterialTheme.typography` from `core/ui`.
+Use `ZloMobileTheme`, `ZloTheme.colors` and `ZloTheme.type` from `core/ui`.
 The root scaffold owns safe insets. Don't reapply them in nested screens.
 
 | Colour | Dark | Light |
@@ -94,13 +95,29 @@ Use the status *Bg washes as supplied. Primary buttons use a textPrimary fill an
 - Radius in dp — small 6, field 10, card 14, sheet 22. Use CircleShape for pills.
 - ZloTheme.hairline 0.5 dp, stroke 1 dp. Interactive targets at least 48 dp.
 
+## Kit
+
+There is no Material library. `com.zlo.mobile.core.ui.kit` draws on Compose foundation: text, buttons, fields, `Sheet`,
+`AlertDialog`, `DropdownMenu`, `SnackbarHost`, `PullToRefreshBox`, `SwipeRow`. Icons are `Glyph`, from Lucide (ISC).
+Dots in a Bayer pattern are the one ornament: `DitherProgress`, `DitherSpinner`, `DitherWave`. They move only when work does.
+
+## Speed
+
+- A conversation is on the disk before it is opened: the inbox warms its first rows, and an opened one is kept.
+  The first frame shows it, the computer's answer replaces it.
+- JSON is parsed once, off the main thread.
+- A motion is 110 to 240 ms (`Motion`) and never holds up a press.
+- `scripts/profile.sh` records the baseline and startup profiles on an emulator. Run it after the start or the inbox changes much.
+- Weigh a new library before adding it. The APK is about 2 MB.
+
 ## Components
 
 Import from `com.zlo.mobile.core.ui.components`.
 
 - ZloTopBar — one screen title with optional back and trailing actions.
-- ZloBottomBar — top-level destinations only, `ZloTab.mission` or `ZloTab.classic`, with the Desk's count.
-- Planet, SignMark, Standing, NovaBar, AttentionCard — Mission Control's own, in `feature/inbox/.../mission`.
+- ZloBottomBar — the three tabs, with the count of decisions on Inbox. It is part of a tab's page and moves with it.
+- Mark, StatusMark — how something stands, as a shape.
+- DecisionBody — a decision and its answers, the same in a row and in a conversation.
 - ZloSectionHeader — quiet group heading and optional action.
 - ZloListRow — title, subtitle, optional identity and trailing status or action.
 - ZloCard — group related rows with one outline.

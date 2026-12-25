@@ -1,10 +1,5 @@
 package com.zlo.mobile.core.net
 
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
 import com.zlo.mobile.core.model.DraftStore
 import com.zlo.mobile.core.model.InboxListResponse
 import com.zlo.mobile.core.model.MonitorPreferences
@@ -28,10 +23,9 @@ import java.io.File
 
 /** Background-monitor and notification switches. */
 class LocalMonitorPrefsStore(
-    private val dataStore: DataStore<Preferences>,
-    initial: Preferences?,
+    private val prefs: PrefsFile,
 ) : MonitorPreferencesStore {
-    private val _preferences = MutableStateFlow(initial?.let(::read) ?: MonitorPreferences())
+    private val _preferences = MutableStateFlow(read(prefs))
     override val preferences: StateFlow<MonitorPreferences> = _preferences.asStateFlow()
     private val mutex = Mutex()
 
@@ -39,7 +33,7 @@ class LocalMonitorPrefsStore(
         mutex.withLock {
             val next = transform(_preferences.value)
             _preferences.value = next
-            dataStore.edit {
+            prefs.edit {
                 it[MONITOR_ENABLED] = next.backgroundMonitorEnabled
                 it[NOTIFY_NEEDS_INPUT] = next.notifyNeedsInput
                 it[NOTIFY_DONE] = next.notifyDone
@@ -49,16 +43,16 @@ class LocalMonitorPrefsStore(
     }
 
     private companion object {
-        val MONITOR_ENABLED = booleanPreferencesKey("monitor_background_enabled")
-        val NOTIFY_NEEDS_INPUT = booleanPreferencesKey("monitor_notify_needs_input")
-        val NOTIFY_DONE = booleanPreferencesKey("monitor_notify_done")
-        val NOTIFY_FAILED = booleanPreferencesKey("monitor_notify_failed")
+        val MONITOR_ENABLED = "monitor_background_enabled"
+        val NOTIFY_NEEDS_INPUT = "monitor_notify_needs_input"
+        val NOTIFY_DONE = "monitor_notify_done"
+        val NOTIFY_FAILED = "monitor_notify_failed"
 
-        fun read(p: Preferences) = MonitorPreferences(
-            backgroundMonitorEnabled = p[MONITOR_ENABLED] ?: false,
-            notifyNeedsInput = p[NOTIFY_NEEDS_INPUT] ?: true,
-            notifyDone = p[NOTIFY_DONE] ?: true,
-            notifyFailed = p[NOTIFY_FAILED] ?: true,
+        fun read(p: PrefsFile) = MonitorPreferences(
+            backgroundMonitorEnabled = p.boolean(MONITOR_ENABLED) ?: false,
+            notifyNeedsInput = p.boolean(NOTIFY_NEEDS_INPUT) ?: true,
+            notifyDone = p.boolean(NOTIFY_DONE) ?: true,
+            notifyFailed = p.boolean(NOTIFY_FAILED) ?: true,
         )
     }
 }

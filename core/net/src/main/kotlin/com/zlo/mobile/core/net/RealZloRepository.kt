@@ -84,9 +84,10 @@ import kotlin.coroutines.cancellation.CancellationException
 class RealZloRepository(
     private val api: ZloApiClient,
     private val sse: ZloSseClient,
-    private val store: DataStoreConnectionStore,
+    private val store: SavedConnectionStore,
     private val connection: ActiveConnection,
     private val inboxCache: LocalInboxCache,
+    private val threadCache: LocalThreadCache? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val mover: ThreadMover = ThreadMover(api, store),
 ) : ZloRepository {
@@ -170,6 +171,18 @@ class RealZloRepository(
         scope.launch { loadCacheAndRefresh(store.activeEnvironmentId.value) }
         scope.launch {
             store.activeChanged.collect { envId -> onActiveEnvironmentChanged(envId) }
+        }
+        scope.launch {
+            // A computer that is no longer paired leaves nothing on the phone.
+            var known = store.environments.value.map { it.environmentId }
+            store.environments.collect { all ->
+                val now = all.map { it.environmentId }
+                (known - now.toSet()).forEach {
+                    inboxCache.delete(it)
+                    threadCache?.forget(it)
+                }
+                known = now
+            }
         }
         scope.launch {
             for (request in refreshRequests) {
@@ -460,12 +473,26 @@ class RealZloRepository(
 
     override suspend fun deleteThread(threadId: String): Result<Unit> = connection.call { r ->
         api.deleteThread(r.target, threadId)
+        threadCache?.forget(r.environment.environmentId, threadId)
         val current = _inboxState.value
         applyInbox(r, current.copy(rows = current.rows.filterNot { it.threadId == threadId }))
     }
 
     override suspend fun fetchTimeline(threadId: String, limit: Int, cursor: String?): Result<TimelinePage> =
-        connection.call { api.timeline(it.target, threadId, limit, cursor) }
+        connection.call { r ->
+            val page = api.timeline(r.target, threadId, limit, cursor)
+            // Written behind the answer, never before it.
+            if (cursor == null && limit >= WARM_PAGE && threadCache != null) scope.launch { threadCache.write(r.environment.environmentId, threadId, page) }
+            page
+        }
+
+    override suspend fun keptTimeline(threadId: String): TimelinePage? =
+        store.activeEnvironmentId.value?.let { threadCache?.read(it, threadId) }
+
+    override suspend fun warmTimeline(threadId: String, changedAt: Long) {
+        val on = store.activeEnvironmentId.value ?: return
+        if (threadCache != null && threadCache.keptAt(on, threadId) < changedAt) fetchTimeline(threadId, WARM_PAGE, null)
+    }
 
     override suspend fun sendMessage(
         threadId: String,
@@ -567,7 +594,7 @@ class RealZloRepository(
     // ------------------------------------------------------------------ live streams
 
     /** Re-opens paused streams (called on app foreground). */
-    fun resumeStreams() {
+    override fun resumeStreams() {
         streamsPaused.value = false
     }
 
@@ -801,6 +828,7 @@ class RealZloRepository(
 
     companion object {
         const val PAUSED = "paused"
+        private const val WARM_PAGE = 40
         private const val REFRESH_DEBOUNCE_MS = 400L
         private const val HUB_LINGER_MS = 5_000L
         private const val CONTINUE_WORDS = "Continue from where you stopped."

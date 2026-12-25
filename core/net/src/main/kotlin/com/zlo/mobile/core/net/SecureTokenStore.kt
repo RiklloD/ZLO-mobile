@@ -2,11 +2,6 @@ package com.zlo.mobile.core.net
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
-import kotlinx.coroutines.flow.first
 import java.security.KeyStore
 import java.util.Base64
 import javax.crypto.Cipher
@@ -68,27 +63,27 @@ class KeystoreTokenCipher(private val alias: String = "zlo_device_tokens_v1") : 
 }
 
 /**
- * Device tokens per environment, encrypted at rest in DataStore Preferences.
+ * Device tokens per environment, encrypted at rest.
  * Tokens are never logged; a token that no longer decrypts (key wiped by a
  * backup restore, OS reset) reads as absent so the app asks to re-pair.
  */
 class SecureTokenStore(
-    private val dataStore: DataStore<Preferences>,
+    private val prefs: PrefsFile,
     private val cipher: TokenCipher,
 ) {
-    private fun keyFor(environmentId: String) = stringPreferencesKey("token_$environmentId")
+    private fun keyFor(environmentId: String) = "token_$environmentId"
 
     suspend fun put(environmentId: String, token: String) {
         val sealed = cipher.encrypt(token, environmentId)
-        dataStore.edit { it[keyFor(environmentId)] = sealed }
+        prefs.edit { it[keyFor(environmentId)] = sealed }
     }
 
     suspend fun get(environmentId: String): String? {
-        val sealed = dataStore.data.first()[keyFor(environmentId)] ?: return null
+        val sealed = prefs.string(keyFor(environmentId)) ?: return null
         return runCatching { cipher.decrypt(sealed, environmentId) }.getOrNull()
     }
 
     suspend fun remove(environmentId: String) {
-        dataStore.edit { it.remove(keyFor(environmentId)) }
+        prefs.edit { it.remove(keyFor(environmentId)) }
     }
 }

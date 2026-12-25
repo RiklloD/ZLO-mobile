@@ -32,7 +32,7 @@ interface InsecureHostConfirmation {
  */
 class RealPairingService(
     private val api: ZloApiClient,
-    private val store: DataStoreConnectionStore,
+    private val store: SavedConnectionStore,
     private val connection: ActiveConnection,
     private val now: () -> Long = { System.currentTimeMillis() },
 ) : PairingService, InsecureHostConfirmation, SmartPairingCapable {

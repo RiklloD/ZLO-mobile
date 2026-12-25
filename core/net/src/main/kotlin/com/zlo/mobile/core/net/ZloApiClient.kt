@@ -254,8 +254,12 @@ class ZloApiClient(
 
     /** Throws [ZloError.NotFound] on a computer from before Mission Control. */
     suspend fun missionMap(t: ApiTarget): MissionRead {
-        val element = callElement(t, "GET", v2("mission", "map"))
-        return MissionRead(element.toString(), decode(MissionMap.serializer(), element))
+        val text = callText(t, "GET", v2("mission", "map"), emptyList(), null, null)
+        return try {
+            MissionRead(text, json.decodeFromString(MissionMap.serializer(), text))
+        } catch (e: Exception) {
+            throw ZloError.Decode("Unexpected response: ${e.message?.take(160)}", e)
+        }
     }
 
     suspend fun missionLedger(t: ApiTarget, profileId: String?, query: String?, cursor: String?, limit: Int): MissionLedgerPage =
@@ -648,7 +652,16 @@ class ZloApiClient(
         body: JsonElement? = null,
         timeoutMillis: Long? = null,
         deserializer: DeserializationStrategy<T>,
-    ): T = decode(deserializer, callElement(t, method, segments, query, body, timeoutMillis))
+    ): T {
+        val text = callText(t, method, segments, query, body, timeoutMillis).ifBlank { "null" }
+        // Straight from the text into the type. Only a refusal said with a 200 needs the tree.
+        if (REFUSAL.containsMatchIn(text)) (parse(text) as? JsonObject)?.let(ZloErrors::refusalOrNull)?.let { throw it }
+        return try {
+            json.decodeFromString(deserializer, text)
+        } catch (e: Exception) {
+            throw ZloError.Decode("Unexpected response: ${e.message?.take(160)}", e)
+        }
+    }
 
     private suspend fun callUnit(t: ApiTarget, method: String, segments: List<String>) {
         callElement(t, method, segments)
@@ -666,6 +679,27 @@ class ZloApiClient(
         body: JsonElement? = null,
         timeoutMillis: Long? = null,
     ): JsonElement {
+        val text = callText(t, method, segments, query, body, timeoutMillis)
+        if (text.isBlank()) return JsonNull
+        val element = parse(text)
+        if (element is JsonObject) ZloErrors.refusalOrNull(element)?.let { throw it }
+        return element
+    }
+
+    private fun parse(text: String): JsonElement = try {
+        json.parseToJsonElement(text)
+    } catch (e: Exception) {
+        throw ZloError.Decode("Unexpected response.", e)
+    }
+
+    private suspend fun callText(
+        t: ApiTarget,
+        method: String,
+        segments: List<String>,
+        query: List<Pair<String, String?>>,
+        body: JsonElement?,
+        timeoutMillis: Long?,
+    ): String {
         val url = buildUrl(t.baseUrl, segments, query)
         val requestBody: RequestBody? = when {
             body != null -> body.toString().toRequestBody(JSON_MEDIA)
@@ -689,14 +723,7 @@ class ZloApiClient(
             throw ZloErrors.from(e, host)
         }
         if (status !in 200..299) throw ZloErrors.fromStatus(status, text, retryAfter)
-        if (text.isBlank()) return JsonNull
-        val element = try {
-            json.parseToJsonElement(text)
-        } catch (e: Exception) {
-            throw ZloError.Decode("Unexpected response from $host.", e)
-        }
-        if (element is JsonObject) ZloErrors.refusalOrNull(element)?.let { throw it }
-        return element
+        return text
     }
 
     private fun <T> decode(deserializer: DeserializationStrategy<T>, element: JsonElement): T =
@@ -708,6 +735,7 @@ class ZloApiClient(
 
     companion object {
         const val DESCRIPTOR_TIMEOUT_MS = 8_000L
+        private val REFUSAL = Regex("\"ok\"\\s*:\\s*false")
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         fun newClientActionId(): String = UUID.randomUUID().toString()

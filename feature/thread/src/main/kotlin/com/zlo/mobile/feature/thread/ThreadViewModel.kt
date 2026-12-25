@@ -249,6 +249,15 @@ class ThreadViewModel(
     init {
         viewModelScope.launch { data.collect { TimelineMemory.put(threadId, it) } }
         viewModelScope.launch { repository.mutateInbox(threadId, InboxAction.VISIT) }
+        viewModelScope.launch {
+            // What the phone kept is there in a frame or two; the computer's answer takes its place.
+            if (!data.value.loaded) repository.keptTimeline(threadId)?.let { page ->
+                data.update { d ->
+                    if (d.loaded) d else d.copy(loaded = true, title = page.thread.displayTitle, messages = page.messages,
+                        steerMarks = page.steerMarks, olderCursor = page.nextCursor)
+                }
+            }
+        }
         viewModelScope.launch { loadAll() }
         viewModelScope.launch { repository.listCommands().onSuccess { r -> data.update { it.copy(commands = r.commands) } } }
 
@@ -371,15 +380,16 @@ class ThreadViewModel(
 
     private fun afterTimelineRefresh() {
         val d = data.value
-        live.update { current ->
-            val reconciled = TranscriptReducer.reconcile(current, d.messages)
-            val run = reconciled.turnRunId
-            val finished = run != null && !d.queue.running && d.messages.any {
-                it.turnRunId == run && it.kind == MessageKind.ASSISTANT && !it.commentary &&
-                    it.status != MessageStatus.DRAFT
-            }
-            if (finished && reconciled.gate == null) LiveTurnState(refreshHint = reconciled.refreshHint) else reconciled
+        live.update { over(TranscriptReducer.reconcile(it, d.messages), d) }
+    }
+
+    /** Nothing is live about a run whose answer is already in the timeline. */
+    private fun over(now: LiveTurnState, d: ThreadData): LiveTurnState {
+        val run = now.turnRunId ?: return now
+        val finished = now.gate == null && !d.queue.running && d.messages.any {
+            it.turnRunId == run && it.kind == MessageKind.ASSISTANT && !it.commentary && it.status != MessageStatus.DRAFT
         }
+        return if (finished) LiveTurnState(refreshHint = now.refreshHint) else now
     }
 
     fun loadEarlier() {
@@ -432,7 +442,8 @@ class ThreadViewModel(
             is ThreadStreamEvent.Frame -> {
                 if (streamStatus.value == StreamStatus.CONNECTING) streamStatus.value = StreamStatus.LIVE
                 val before = live.value
-                val after = TranscriptReducer.applyFrame(before, event)
+                // A stream begins by telling of the last run again, finished or not.
+                val after = over(TranscriptReducer.applyFrame(before, event), data.value)
                 if (after !== before) live.value = after
                 if (after.refreshHint != before.refreshHint) {
                     scheduleRefresh(includeAgentRequests = event.type == "auth_required")

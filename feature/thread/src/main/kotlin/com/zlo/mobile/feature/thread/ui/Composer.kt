@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.thread.ui
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -28,24 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Queue
-import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,7 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import com.zlo.mobile.core.model.WorkPlan
 import com.zlo.mobile.core.model.CommandDescriptor
 import com.zlo.mobile.core.ui.components.ModelPill
 import com.zlo.mobile.core.ui.components.formatElapsedDuration
@@ -84,6 +67,7 @@ internal fun RunStatusBar(
     canStop: Boolean,
     onStop: () -> Unit,
     onOpenQueue: () -> Unit,
+    plan: WorkPlan? = null,
 ) {
     val colors = ZloTheme.colors
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -94,29 +78,30 @@ internal fun RunStatusBar(
             delay(1_000)
         }
     }
+    if (plan != null && plan.total > 0) DitherProgress(plan.done, plan.total, colors.statusWorking, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(colors.statusWorking))
+        DitherSpinner(Modifier.size(14.dp), colors.statusWorking)
         Text(
             progressSummary?.takeIf { it.isNotBlank() } ?: "Working",
             Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall, color = colors.textPrimary,
+            style = ZloTheme.type.bodySmall, color = colors.textPrimary,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         since?.let {
-            Text(formatElapsedDuration(it, now), style = MaterialTheme.typography.labelMedium,
+            Text(formatElapsedDuration(it, now), style = ZloTheme.type.labelMedium,
                 color = colors.textSecondary, maxLines = 1)
         }
         if (queuedCount > 0) {
             TextButton(onClick = onOpenQueue, contentPadding = PaddingValues(horizontal = 4.dp)) {
-                Text("$queuedCount queued", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                Text("$queuedCount queued", style = ZloTheme.type.labelMedium, color = colors.textSecondary)
             }
         }
         TextButton(onClick = onStop, enabled = canStop && !stopBusy, contentPadding = PaddingValues(horizontal = 4.dp)) {
-            Icon(Icons.Outlined.Stop, null, modifier = Modifier.size(16.dp), tint = colors.textPrimary)
+            Icon(Glyph.Stop, null, modifier = Modifier.size(16.dp), tint = colors.textPrimary)
             Spacer(Modifier.width(4.dp))
             Text(if (stopBusy) "Stopping…" else "Stop", color = if (canStop) colors.textPrimary else colors.textSecondary)
         }
@@ -172,13 +157,13 @@ internal fun ThreadComposer(
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Outlined.Terminal, null, tint = colors.textSecondary, modifier = Modifier.size(15.dp))
+                            Icon(Glyph.Terminal, null, tint = colors.textSecondary, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text("/${cmd.name}", style = MaterialTheme.typography.labelSmall, color = colors.textPrimary)
+                                Text("/${cmd.name}", style = ZloTheme.type.labelSmall, color = colors.textPrimary)
                                 val sub = cmd.usage?.takeIf { it.isNotBlank() } ?: cmd.description
                                 if (sub.isNotBlank()) {
-                                    Text(sub, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(sub, style = ZloTheme.type.bodySmall, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -211,15 +196,15 @@ internal fun ThreadComposer(
                     if (text.isEmpty()) {
                         Text(
                             if (isRunning) "Add a follow-up…" else "Message or / for commands",
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = ZloTheme.type.bodyLarge,
                             color = colors.textSecondary,
                         )
                     }
                     BasicTextField(
                         value = text,
                         onValueChange = onTextChange,
-                        textStyle = MaterialTheme.typography.bodyLarge.merge(TextStyle(color = colors.textPrimary)),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        textStyle = ZloTheme.type.bodyLarge.merge(TextStyle(color = colors.textPrimary)),
+                        cursorBrush = SolidColor(ZloTheme.colors.textPrimary),
                         maxLines = 5,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         decorationBox = { field -> Box(contentAlignment = Alignment.CenterStart) { field() } },
@@ -232,12 +217,12 @@ internal fun ThreadComposer(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box {
                                 IconButton(onClick = { attachMenu = true }) {
-                                    Icon(Icons.Outlined.AddCircleOutline, "Attach", tint = colors.textSecondary)
+                                    Icon(Glyph.AddCircle, "Attach", tint = colors.textSecondary)
                                 }
                                 DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
                                     DropdownMenuItem(
                                         text = { Text("Photo") },
-                                        leadingIcon = { Icon(Icons.Outlined.Image, null) },
+                                        leadingIcon = { Icon(Glyph.Image, null) },
                                         onClick = {
                                             attachMenu = false
                                             onPickImage()
@@ -245,7 +230,7 @@ internal fun ThreadComposer(
                                     )
                                     DropdownMenuItem(
                                         text = { Text("File") },
-                                        leadingIcon = { Icon(Icons.Outlined.AttachFile, null) },
+                                        leadingIcon = { Icon(Glyph.Attach, null) },
                                         onClick = {
                                             attachMenu = false
                                             onPickFile()
@@ -301,10 +286,10 @@ private fun SendActions(
             contentAlignment = Alignment.Center,
         ) {
             when {
-                sending -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp), color = ink)
+                sending -> CircularProgressIndicator(Modifier.size(18.dp), ink)
                 live || command -> Text(label, Modifier.padding(horizontal = 12.dp),
-                    style = MaterialTheme.typography.labelLarge, color = ink)
-                else -> Icon(Icons.Outlined.ArrowUpward, label, Modifier.size(20.dp), tint = ink)
+                    style = ZloTheme.type.labelLarge, color = ink)
+                else -> Icon(Glyph.Up, label, Modifier.size(20.dp), tint = ink)
             }
         }
     }
@@ -322,7 +307,7 @@ private fun DeliveryBadge(pill: DeliveryPill) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Text(
             pill.label,
-            style = MaterialTheme.typography.labelMedium,
+            style = ZloTheme.type.labelMedium,
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -345,21 +330,17 @@ private fun PendingAttachmentChip(att: PendingAttachment, onRemove: () -> Unit) 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (att.isImage && att.previewUri != null) {
-            AsyncImage(
-                model = att.previewUri,
-                contentDescription = att.filename,
-                modifier = Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)),
-            )
+            Thumbnail(att.previewUri, att.filename, Modifier.size(36.dp).clip(RoundedCornerShape(7.dp)))
         } else {
-            Icon(Icons.Outlined.AttachFile, null, tint = colors.textSecondary, modifier = Modifier.padding(4.dp).size(16.dp))
+            Icon(Glyph.Attach, null, tint = colors.textSecondary, modifier = Modifier.padding(4.dp).size(16.dp))
         }
         Spacer(Modifier.width(6.dp))
         Column {
-            Text(att.filename, style = MaterialTheme.typography.labelMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
-            Text(formatBytes(att.sizeBytes), style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+            Text(att.filename, style = ZloTheme.type.labelMedium, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
+            Text(formatBytes(att.sizeBytes), style = ZloTheme.type.labelSmall, color = colors.textSecondary)
         }
         IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Outlined.Close, "Remove ${att.filename}", tint = colors.textSecondary, modifier = Modifier.size(14.dp))
+            Icon(Glyph.Close, "Remove ${att.filename}", tint = colors.textSecondary, modifier = Modifier.size(14.dp))
         }
     }
 }

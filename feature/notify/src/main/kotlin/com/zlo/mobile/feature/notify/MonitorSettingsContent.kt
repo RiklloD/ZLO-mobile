@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.notify
 
+import com.zlo.mobile.core.ui.kit.*
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -21,20 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,7 +48,6 @@ import com.zlo.mobile.core.ui.components.ZloTopBar
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MonitorSettingsContent(
     container: AppContainer,
@@ -102,7 +88,7 @@ internal fun MonitorSettingsContent(
             setMonitor(true)
         } else {
             scope.launch {
-                snackbar.showSnackbar("Allow notifications in Android settings to get alerts.")
+                snackbar.show("Allow notifications in Android settings to get alerts.")
             }
         }
     }
@@ -126,9 +112,8 @@ internal fun MonitorSettingsContent(
     Scaffold(
         topBar = { ZloTopBar("Notifications", onBack = onBack) },
         snackbarHost = { SnackbarHost(snackbar) },
-        containerColor = colors.surfaceCanvas,
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+    ) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 12.dp)) {
             ToggleRow("Background alerts", prefs.backgroundMonitorEnabled, ::onMasterToggle,
                 "Keep ZLO connected with an ongoing notification so you get alerts when the app is closed.")
@@ -136,8 +121,8 @@ internal fun MonitorSettingsContent(
                 Row(Modifier.fillMaxWidth().clickable { openAppNotificationSettings(context) }
                     .heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Android is blocking alerts.", Modifier.weight(1f),
-                        color = colors.statusNeedsInput, style = MaterialTheme.typography.bodyMedium)
-                    Text("Open settings", style = MaterialTheme.typography.labelLarge)
+                        color = colors.statusNeedsInput, style = ZloTheme.type.bodyMedium)
+                    Text("Open settings", style = ZloTheme.type.labelLarge)
                 }
             }
             if (prefs.backgroundMonitorEnabled) {
@@ -151,9 +136,9 @@ internal fun MonitorSettingsContent(
             HorizontalDivider(Modifier.padding(vertical = 16.dp), color = colors.hairline)
             Row(Modifier.fillMaxWidth().clickable(onClick = onOpenDevices).heightIn(min = 56.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Devices, null, tint = colors.textSecondary)
-                Text("Paired devices", Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge)
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.textSecondary)
+                Icon(Glyph.Devices, null, tint = colors.textSecondary)
+                Text("Paired devices", Modifier.weight(1f).padding(start = 12.dp), style = ZloTheme.type.bodyLarge)
+                Icon(Glyph.ChevronRight, null, tint = colors.textSecondary)
             }
         }
     }
@@ -164,11 +149,11 @@ private fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Un
     Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange)
         .heightIn(min = 56.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
-            Text(title, style = if (detail == null) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium)
+            Text(title, style = if (detail == null) ZloTheme.type.bodyLarge else ZloTheme.type.titleMedium)
             if (detail != null) Text(detail, Modifier.padding(top = 4.dp),
-                style = MaterialTheme.typography.bodyMedium, color = ZloTheme.colors.textSecondary)
+                style = ZloTheme.type.bodyMedium, color = ZloTheme.colors.textSecondary)
         }
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked)
     }
 }
 
@@ -181,18 +166,18 @@ private fun BatteryHelp(context: Context, exempt: Boolean) {
     HorizontalDivider(Modifier.padding(vertical = 16.dp), color = colors.hairline)
     Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("Missing alerts?", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-        Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, if (expanded) "Hide steps" else "Show steps")
+        Text("Missing alerts?", Modifier.weight(1f), style = ZloTheme.type.titleSmall)
+        Icon(if (expanded) Glyph.ChevronUp else Glyph.ChevronDown, if (expanded) "Hide steps" else "Show steps")
     }
     if (expanded) {
         if (!exempt) {
-            Text("Allow ZLO to run without battery restrictions.", style = MaterialTheme.typography.bodyMedium,
+            Text("Allow ZLO to run without battery restrictions.", style = ZloTheme.type.bodyMedium,
                 color = colors.textSecondary)
             ZloTextButton("Battery settings", { openBatteryOptimizationSettings(context) })
         }
         if (xiaomi) {
             Text("In App info, allow autostart and set Battery saver to No restrictions. Then lock ZLO in Recents.",
-                style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                style = ZloTheme.type.bodyMedium, color = colors.textSecondary)
         }
         ZloTextButton("App info", { openAppDetails(context) })
     }

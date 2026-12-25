@@ -28,7 +28,7 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 class ThreadMover(
     private val api: ZloApiClient,
-    private val store: DataStoreConnectionStore,
+    private val store: SavedConnectionStore,
     private val probeTimeoutMillis: Long = 4_000L,
     private val rateWaitMillis: Long = 2_000L,
 ) {

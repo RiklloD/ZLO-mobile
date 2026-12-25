@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.thread.ui
 
+import com.zlo.mobile.core.ui.kit.*
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -37,20 +38,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AccountTree
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,7 +53,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.zlo.mobile.core.model.AttachmentView
+import com.zlo.mobile.core.model.AttentionItem
+import com.zlo.mobile.core.model.AttentionReply
+import com.zlo.mobile.core.model.WorkPlan
 import com.zlo.mobile.core.model.StreamStatus
 import com.zlo.mobile.core.ui.components.ModelPickerSheet
 import com.zlo.mobile.core.ui.components.ZloEmptyState
@@ -93,7 +85,13 @@ internal fun ThreadScreenContent(
     onBack: () -> Unit,
     onOpenThread: (String) -> Unit,
     onOpenInspector: (String) -> Unit,
-    onAnswerOnDesk: (() -> Unit)? = null,
+    question: AttentionItem? = null,
+    questionFresh: Boolean = false,
+    onAnswer: (AttentionItem, AttentionReply) -> Unit = { _, _ -> },
+    /** The steps its project set itself, what it is at, and what could be asked for next. */
+    plan: WorkPlan? = null,
+    doing: String? = null,
+    next: List<String> = emptyList(),
 ) {
     val colors = ZloTheme.colors
     val context = LocalContext.current
@@ -106,7 +104,7 @@ internal fun ThreadScreenContent(
     val toast = state.ephemeral.toast
     LaunchedEffect(toast?.id) {
         if (toast != null) {
-            snackbar.showSnackbar(toast.message, duration = if (toast.isError) SnackbarDuration.Long else SnackbarDuration.Short)
+            snackbar.show(toast.message, long = toast.isError)
             vm.dismissToast(toast.id)
         }
     }
@@ -133,8 +131,7 @@ internal fun ThreadScreenContent(
         Modifier
             .fillMaxSize()
             .background(colors.surfaceCanvas)
-            // The app Scaffold already pads system bars; consume them so imePadding()
-            // below only adds the keyboard height beyond the nav bar.
+            // The app's root already keeps clear of the system bars: the keyboard's height counts from there.
             .consumeWindowInsets(WindowInsets.systemBars),
     ) {
         Column(Modifier.fillMaxSize().imePadding()) {
@@ -156,7 +153,8 @@ internal fun ThreadScreenContent(
                         since = state.runningSince,
                         queuedCount = state.queuedCount,
                         progressSummary = if (state.gate != null || state.agentRequests.isNotEmpty()) "Waiting for you"
-                            else state.live.progressSummary.takeIf { state.live.isActive },
+                            else state.live.progressSummary.takeIf { state.live.isActive } ?: doing,
+                        plan = plan,
                         stopBusy = "stop" in state.ephemeral.busyActions,
                         canStop = state.activeRunId != null,
                         onStop = vm::stopRun,
@@ -173,12 +171,15 @@ internal fun ThreadScreenContent(
                     onAnswerRequest = { req, value, approve -> vm.answerAgentRequest(req, value, approve) },
                     onRunCheck = vm::runGoalCheck,
                     onStopRetrying = vm::stopGoalRetrying,
-                    onAnswerOnDesk = onAnswerOnDesk,
+                    question = question,
+                    questionFresh = questionFresh,
+                    onAnswer = onAnswer,
                 )
                 if (moved != null) {
                     MovedThreadNotice(moved)
                 } else {
                     val text = state.ephemeral.composerText
+                    if (next.isNotEmpty() && text.isEmpty() && !state.isRunning && state.gate == null) NextSteps(next, vm::updateComposer)
                     val suggestions = remember(text, state.data.commands) { vm.commandSuggestions(text) }
                     ThreadComposer(
                         text = text,
@@ -231,6 +232,20 @@ internal fun ThreadScreenContent(
     inspectAttachment?.let { AttachmentInfoDialog(it, onDismiss = { inspectAttachment = null }) }
 }
 
+/** What the person would most likely ask for now. A press writes it down; they send it, or say it their way. */
+@Composable
+private fun NextSteps(next: List<String>, onPick: (String) -> Unit) {
+    val c = ZloTheme.colors
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(6.dp)) {
+        next.forEach { words ->
+            Box(Modifier.clickable { onPick(words) }.heightIn(min = 48.dp), Alignment.Center) {
+                Text(words, Modifier.border(ZloTheme.stroke, c.borderStrong, CircleShape).padding(horizontal = 13.dp, vertical = 7.dp),
+                    style = ZloTheme.type.labelLarge, color = c.textPrimary, maxLines = 1)
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ moved thread
 
 /** Where a thread that was sent to another computer continues; [onOpen] is null when this phone isn't paired with it. */
@@ -244,13 +259,13 @@ private fun MovedThreadNotice(moved: MovedNotice) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
         Text(
             "This thread continues on ${moved.label}.",
-            style = MaterialTheme.typography.bodyLarge,
+            style = ZloTheme.type.bodyLarge,
             color = colors.textPrimary,
         )
         Text(
             if (moved.onOpen != null) "Open it there, or start a new thread here."
             else "Pair this phone with ${moved.label} to open it there, or start a new thread here.",
-            style = MaterialTheme.typography.bodySmall,
+            style = ZloTheme.type.bodySmall,
             color = colors.textSecondary,
             modifier = Modifier.padding(top = 2.dp),
         )
@@ -278,7 +293,7 @@ private fun ThreadTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textPrimary)
+            Icon(Glyph.Back, "Back", tint = colors.textPrimary)
         }
         val parent = state.parent
         Column(Modifier.weight(1f).heightIn(min = 48.dp)
@@ -287,7 +302,7 @@ private fun ThreadTopBar(
             }, verticalArrangement = Arrangement.Center) {
             Text(
                 state.data.title ?: state.inboxRow?.displayTitle ?: "Thread",
-                style = MaterialTheme.typography.titleMedium,
+                style = ZloTheme.type.titleMedium,
                 color = colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -301,13 +316,13 @@ private fun ThreadTopBar(
                 if (parent != null) "↖ Parent thread" else state.profileName, connection,
             ).joinToString(" · ")
             if (subtitle.isNotEmpty()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary,
+                Text(subtitle, style = ZloTheme.type.bodySmall, color = colors.textSecondary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Box {
             IconButton(onClick = { onOpenInspector(state.threadId) }) {
-                Icon(Icons.Outlined.AccountTree, "Inspector", tint = colors.textSecondary)
+                Icon(Glyph.Tree, "Inspector", tint = colors.textSecondary)
             }
             if (state.showInspectorBadge) {
                 Box(
@@ -435,9 +450,9 @@ private fun TranscriptList(
                         Box(Modifier.size(6.dp).clip(CircleShape).background(colors.statusWorking))
                         Spacer(Modifier.width(6.dp))
                     }
-                    Text("Jump to latest", style = MaterialTheme.typography.labelLarge, color = colors.textPrimary)
+                    Text("Jump to latest", style = ZloTheme.type.labelLarge, color = colors.textPrimary)
                     Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Outlined.KeyboardArrowDown, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
+                    Icon(Glyph.ChevronDown, null, tint = colors.textSecondary, modifier = Modifier.size(16.dp))
                 }
             }
         }

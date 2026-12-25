@@ -1,5 +1,6 @@
 package com.zlo.mobile.core.ui.components
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -13,15 +14,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
@@ -48,19 +50,21 @@ fun ModelPill(
     enabled: Boolean = true,
 ) {
     val c = ZloTheme.colors
-    Box(modifier.heightIn(min = 48.dp).clickable(enabled, "Change model and thinking", Role.Button, onClick),
+    Box(modifier.heightIn(min = 48.dp).clickable(enabled, "Change model and thinking", Role.Button, onClick = onClick),
         contentAlignment = Alignment.CenterStart) {
         Row(
-            Modifier.border(ZloTheme.stroke, c.borderStrong, CircleShape)
+            Modifier.background(c.surfaceElevated, CircleShape)
                 .padding(start = Space.md, end = Space.sm, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (providerId != null) ProviderMark(providerId, Modifier.semantics { contentDescription = providerId }, 17.dp)
-            Text(model?.let(::shortModelLabel) ?: providerId ?: "Profile default", Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.labelLarge, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("· ${thinkingLabel(effort)}", color = c.textSecondary, style = MaterialTheme.typography.labelLarge,
+            // The computer's own engine is ZLO, and wears no mark in ZLO.
+            val own = providerId == "ironclaw"
+            if (providerId != null && !own) ProviderMark(providerId, Modifier.semantics { contentDescription = providerId }, 17.dp)
+            Text(model?.takeIf { it != "ironclaw" }?.let(::shortModelLabel) ?: (if (own) "ZLO" else providerId) ?: "Profile default", Modifier.widthIn(max = 170.dp),
+                style = ZloTheme.type.labelLarge, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("· ${thinkingLabel(effort)}", color = c.textSecondary, style = ZloTheme.type.labelLarge,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp), tint = c.textSecondary)
+            Icon(Glyph.ChevronDown, null, Modifier.size(16.dp), tint = c.textSecondary)
         }
     }
 }
@@ -93,16 +97,16 @@ fun ModelPickerSheet(
         val searchable = providers.sumOf { maxOf(1, it.models.size) } > 6 || query.isNotEmpty()
         Column(Modifier.fillMaxWidth().heightIn(max = 734.dp).padding(horizontal = Space.gutter)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Model", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                Text("Model", Modifier.weight(1f), style = ZloTheme.type.titleLarge)
                 if (onReset != null) ZloTextButton("Use profile default", onReset)
-                IconButton(onDismiss) { Icon(Icons.Outlined.Close, "Close picker", tint = c.textSecondary) }
+                IconButton(onDismiss) { Icon(Glyph.Close, "Close picker", tint = c.textSecondary) }
             }
             if (searchable) {
                 ZloTextField(search, { search = it }, "Search models or providers", Modifier.padding(vertical = Space.sm),
-                    leading = { Icon(Icons.Outlined.Search, null) },
+                    leading = { Icon(Glyph.Search, null) },
                     trailing = {
                         if (search.isNotEmpty()) {
-                            IconButton({ search = "" }) { Icon(Icons.Outlined.Close, "Clear search") }
+                            IconButton({ search = "" }) { Icon(Glyph.Close, "Clear search") }
                         }
                     },
                 )
@@ -140,7 +144,7 @@ fun ModelPickerSheet(
                         Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(Space.md)) {
                             ProviderMark(provider.provider)
-                            Text(provider.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall,
+                            Text(provider.name, Modifier.semantics { heading() }, style = ZloTheme.type.titleSmall,
                                 color = c.textSecondary)
                         }
                     }
@@ -155,8 +159,8 @@ fun ModelPickerSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(model?.let(::shortModelLabel) ?: "Provider default", Modifier.weight(1f),
-                                style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (selected) Icon(Icons.Outlined.Check, null, Modifier.size(20.dp))
+                                style = ZloTheme.type.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (selected) Icon(Glyph.Check, null, Modifier.size(20.dp))
                         }
                     }
                 }
@@ -173,7 +177,6 @@ fun ModelPickerSheet(
 
 private val bayer = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ThinkingField(levels: List<String>, effort: String?, onChange: (String?) -> Unit) {
     val c = ZloTheme.colors
@@ -184,11 +187,9 @@ private fun ThinkingField(levels: List<String>, effort: String?, onChange: (Stri
     val fraction by animateFloatAsState(index.toFloat() / levels.size, tween(100), label = "Thinking cursor")
     Row(Modifier.fillMaxWidth().padding(top = Space.lg, bottom = Space.sm),
         horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Thinking", style = MaterialTheme.typography.titleMedium)
-        Text(thinkingLabel(effort), style = MaterialTheme.typography.titleSmall, color = c.textSecondary)
+        Text("Thinking", style = ZloTheme.type.titleMedium)
+        Text(thinkingLabel(effort), style = ZloTheme.type.titleSmall, color = c.textSecondary)
     }
-    // Let Slider own gestures, accessibility actions and keyboard control. Its thumb
-    // reserves the same inset as the canvas so end stops remain fully visible.
     Box(Modifier.fillMaxWidth().background(c.surfaceCard, RoundedCornerShape(Radius.field))
         .border(ZloTheme.hairline, c.borderStrong, RoundedCornerShape(Radius.field))) {
         Canvas(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = Space.md)) {
@@ -210,21 +211,40 @@ private fun ThinkingField(levels: List<String>, effort: String?, onChange: (Stri
             val cursor = x(fraction)
             drawLine(c.textPrimary, Offset(cursor, center - 22.dp.toPx()), Offset(cursor, center + 20.dp.toPx()), 1.5.dp.toPx())
         }
-        Slider(
-            value = index.toFloat(), valueRange = 0f..levels.size.toFloat(), steps = levels.size - 1,
-            onValueChange = { value ->
-                val next = value.roundToInt()
-                if (next != lastTick) {
-                    lastTick = next
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onChange(stops[next])
+        // The field under the finger, and a slider to a screen reader.
+        fun at(x: Float, width: Int, inset: Float, rtl: Boolean): Int {
+            val t = ((x - inset) / (width - 2 * inset)).coerceIn(0f, 1f)
+            return ((if (rtl) 1f - t else t) * levels.size).roundToInt()
+        }
+        fun pick(next: Int) {
+            if (next == lastTick) return
+            lastTick = next
+            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            onChange(stops[next])
+        }
+        // A lambda, not `::pick`: two references to one local function count as equal, and the first would stay.
+        val choose by rememberUpdatedState<(Int) -> Unit> { pick(it) }
+        val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
+        Spacer(
+            Modifier.fillMaxWidth().height(64.dp)
+                .semantics {
+                    contentDescription = "Thinking"
+                    stateDescription = thinkingLabel(effort)
+                    progressBarRangeInfo = ProgressBarRangeInfo(index.toFloat(), 0f..levels.size.toFloat(), levels.size - 1)
+                    setProgress { pick(it.roundToInt().coerceIn(stops.indices)); true }
                 }
-            },
-            modifier = Modifier.fillMaxWidth().height(64.dp).semantics {
-                contentDescription = "Thinking"
-                stateDescription = thinkingLabel(effort)
-            },
-            thumb = { Spacer(Modifier.size(Space.xl)) }, track = { Spacer(Modifier.fillMaxSize()) },
+                .pointerInput(levels) {
+                    awaitEachGesture {
+                        val inset = Space.md.toPx()
+                        val down = awaitFirstDown()
+                        choose(at(down.position.x, size.width, inset, rtl))
+                        down.consume()
+                        horizontalDrag(down.id) {
+                            choose(at(it.position.x, size.width, inset, rtl))
+                            it.consume()
+                        }
+                    }
+                },
         )
     }
 }

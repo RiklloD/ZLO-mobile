@@ -1,5 +1,6 @@
 package com.zlo.mobile
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
@@ -10,14 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,24 +47,24 @@ internal fun ThreadMoveBanner(
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                     Text(
                         "Couldn't send $title to ${move.toLabel}",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = ZloTheme.type.bodyMedium,
                         color = c.textPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(move.why, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                    Text(move.why, style = ZloTheme.type.bodySmall, color = c.textSecondary)
                 }
                 TextButton(onClick = onRetry) { Text("Try again", color = c.textPrimary) }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, "Dismiss", tint = c.textSecondary, modifier = Modifier.size(18.dp))
+                    Icon(Glyph.Close, "Dismiss", tint = c.textSecondary, modifier = Modifier.size(18.dp))
                 }
             }
             else -> {
-                CircularProgressIndicator(Modifier.size(16.dp), color = c.textSecondary, strokeWidth = 2.dp)
+                CircularProgressIndicator(Modifier.size(16.dp), c.textSecondary)
                 Spacer(Modifier.width(12.dp))
                 Text(
                     "Sending $title to ${move.toLabel}…",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = ZloTheme.type.bodyMedium,
                     color = c.textPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

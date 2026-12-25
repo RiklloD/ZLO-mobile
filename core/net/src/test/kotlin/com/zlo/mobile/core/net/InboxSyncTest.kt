@@ -1,6 +1,5 @@
 package com.zlo.mobile.core.net
 
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.zlo.mobile.core.model.InboxAction
 import com.zlo.mobile.core.model.InboxState
 import com.zlo.mobile.core.model.RouteKind
@@ -95,8 +94,8 @@ class InboxSyncTest {
         server.start()
         dir = Files.createTempDirectory("zlo-inbox-sync").toFile()
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        val prefs = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "test.preferences_pb") }
-        val store = DataStoreConnectionStore(prefs, SecureTokenStore(prefs, FakeCipher()), null)
+        val prefs = PrefsFile(File(dir, "test.preferences_pb"))
+        val store = SavedConnectionStore(prefs, SecureTokenStore(prefs, FakeCipher()))
         val origin = server.url("/").toString().trimEnd('/')
         runBlocking {
             store.saveEnvironment(SavedEnvironment(envId, "Studio", listOf(SavedRoute(RouteKind.LOCAL_DEV, origin))), "icd_secret")
@@ -104,7 +103,7 @@ class InboxSyncTest {
         val http = ZloHttp.baseClient(store::confirmedInsecureHosts)
         val api = ZloApiClient(http)
         cache = LocalInboxCache(dir)
-        repo = RealZloRepository(api, ZloSseClient(http), store, ActiveConnection(store, api), cache, scope)
+        repo = RealZloRepository(api, ZloSseClient(http), store, ActiveConnection(store, api), cache, scope = scope)
     }
 
     @After

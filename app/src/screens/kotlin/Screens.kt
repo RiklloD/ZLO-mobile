@@ -1,6 +1,8 @@
 package com.zlo.mobile
 
 import android.app.Application
+import com.zlo.mobile.feature.inbox.mission.MissionViewModel
+import com.zlo.mobile.core.ui.kit.Surface
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.inspector.WindowInspector
@@ -8,7 +10,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
@@ -35,12 +36,13 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class Screens {
+abstract class SceneTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
-    private val container = FakeAppContainer()
-    private val main = "th-main-build"
+    protected val container = FakeAppContainer()
+    protected val main = "th-main-build"
+    protected val mission by lazy { MissionViewModel(container) }
 
-    private fun scene(name: String, dark: Boolean = true, interact: () -> Unit = {}, content: @Composable () -> Unit) {
+    protected fun scene(name: String, dark: Boolean = true, interact: () -> Unit = {}, content: @Composable () -> Unit) {
         compose.activity.enableEdgeToEdge()
         compose.setContent {
             ZloMobileTheme(dark) { Surface(Modifier.fillMaxSize()) { content() } }
@@ -65,13 +67,17 @@ class Screens {
         }
     }
 
-    private fun settle() {
+    protected fun settle() {
         compose.mainClock.advanceTimeBy(650)
         compose.waitForIdle()
     }
 
-    private fun tab(label: String) = compose.onNodeWithText(label).performClick()
+    protected fun tab(label: String) = compose.onNodeWithText(label).performClick()
 
+}
+
+/** The lists, the sheets over them, and the way to a computer. */
+class Screens : SceneTest() {
     @Test fun inboxLoading() = inboxVariant("loading")
     @Test fun inboxError() = inboxVariant("error")
     @Test fun inboxLong() = inboxVariant("long")
@@ -82,13 +88,13 @@ class Screens {
     }
 
     @Test fun inboxActions() = scene("inbox-actions", interact = {
-        compose.onNodeWithContentDescription("Actions for ZLO v1.3 release checklist & migration notes").performClick()
+        compose.onNodeWithText("ZLO v1.3 release checklist & migration notes").performTouchInput { longClick() }
         settle()
         compose.onNodeWithText("Unpin").assertExists()
     }) { ZloAppRoot(container, null) {} }
 
     @Test fun inboxContinueOn() = scene("inbox-continue-on", interact = {
-        compose.onNodeWithContentDescription("Actions for ZLO v1.3 release checklist & migration notes").performClick()
+        compose.onNodeWithText("ZLO v1.3 release checklist & migration notes").performTouchInput { longClick() }
         settle()
         compose.onNodeWithText("Continue on Fedora").assertExists()
     }) {
@@ -115,7 +121,7 @@ class Screens {
     }) {
         container.repository.addOtherComputer()
         container.repository.markMoved(main)
-        Thread()
+        ThreadScreen(container, main, {}, {}, {})
     }
 
     @Test fun inboxUndo() = scene("inbox-undo", interact = {
@@ -126,7 +132,6 @@ class Screens {
         tab("Undo")
         settle()
         compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Pinned").assertIsDisplayed()
     }) { ZloAppRoot(container, null) {} }
 
     @Test fun inboxFilter() = scene("inbox-filter", interact = {
@@ -135,19 +140,12 @@ class Screens {
         compose.onNode(hasText("Thesis") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         settle()
         // The filter narrows every shelf, never what needs the person.
-        compose.onNodeWithText("Needs you").assertExists()
+        compose.onNodeWithText("Needs you", substring = true).assertExists()
         compose.onNodeWithText("Synthesize literature review section 3").assertExists()
         compose.onNodeWithText("Plan the 1.4 milestones").assertDoesNotExist()
     }) { ZloAppRoot(container, null) {} }
 
     private fun shelf(label: String) = compose.onNode(hasText(label) and isSelectable()).performClick()
-
-    @Test fun inboxWorkingOpen() = scene("inbox-working-open", interact = {
-        compose.onNodeWithText("Rewrite the pairing guide").assertDoesNotExist()
-        compose.onNode(hasText("Working") and hasClickAction() and !isSelectable()).performClick()
-        settle()
-        compose.onNodeWithText("Rewrite the pairing guide").assertExists()
-    }) { ZloAppRoot(container, null) {} }
 
     @Test fun inboxWorking() = scene("inbox-working", interact = {
         shelf("Working")
@@ -160,17 +158,18 @@ class Screens {
         shelf("Snoozed")
         settle()
         compose.onNodeWithText("Compare hosting costs for the relay").assertExists()
-        compose.onNodeWithText("Wake").assertExists()
+        compose.onNodeWithContentDescription("Wake Compare hosting costs for the relay").assertExists()
     }) { ZloAppRoot(container, null) {} }
 
     @Test fun inboxSettled() = scene("inbox-settled", interact = {
         shelf("Settled")
         settle()
-        compose.onAllNodesWithText("Unsettle").assertCountEquals(5)
-        // Unsettle sends the row back to the inbox and off this shelf.
-        compose.onAllNodesWithText("Unsettle")[0].performClick()
+        val back = hasContentDescription("Bring back", substring = true)
+        compose.onAllNodes(back).assertCountEquals(5)
+        // It goes back to the inbox and off this shelf.
+        compose.onAllNodes(back)[0].performClick()
         settle()
-        compose.onAllNodesWithText("Unsettle").assertCountEquals(4)
+        compose.onAllNodes(back).assertCountEquals(4)
     }) { ZloAppRoot(container, null) {} }
 
     @Test fun inboxSettledLong() {
@@ -184,38 +183,35 @@ class Screens {
 
     @Test fun searchEmpty() = scene("search-empty", interact = {
         compose.onNode(hasSetTextAction()).performTextInput("nonexistent")
-    }) { SearchArchiveScreen(container, {}, {}) }
+    }) { SearchArchiveScreen(container, mission, {}, {}) }
 
     @Test fun profileEmpty() = scene("profile-empty", interact = {
         tab("Pinned")
-    }) { ProfileDetailScreen(container, "zlo-mobile", {}, {}, {}) }
+    }) { ProfileDetailScreen(container, mission, "zlo-mobile", {}, {}, {}) { _, _ -> } }
 
     @Test fun draftOptions() = scene("new-thread-options", interact = {
         compose.onNode(hasSetTextAction()).performTextInput("Review the release checklist and flag anything still open.")
-        compose.onNodeWithContentDescription("Thread options").performClick()
-        settle()
         tab("Goal")
         settle()
         compose.onNodeWithContentDescription("Send").assertIsEnabled()
     }) {
         ZloAppRoot(container, null) {}
-        NewThreadBottomSheet(container, "zlo-mobile", {}, {})
+        NewThreadBottomSheet(container, mission, "zlo-mobile", {}, {})
     }
 
     @Test fun draftProfiles() = scene("new-thread-profiles", interact = {
-        compose.onNodeWithContentDescription("Choose profile").performClick()
+        compose.onNode(hasText("More") and hasClickAction()).performScrollTo().performClick()
     }) {
         ZloAppRoot(container, null) {}
-        NewThreadBottomSheet(container, "zlo-mobile", {}, {})
+        NewThreadBottomSheet(container, mission, "zlo-mobile", {}, {})
     }
 
     @Test fun inbox() = scene("inbox", interact = {
-        // Exactly the pinned and inbox threads: no side chat, nothing settled or snoozed, and the
-        // working threads folded away on their shelf.
+        // No side chat, and nothing settled or snoozed.
         compose.onNodeWithText("Side chat").assertDoesNotExist()
         compose.onNodeWithText("Compare hosting costs for the relay").assertDoesNotExist()
         compose.onNodeWithText("Draft the release notes for 1.2").assertDoesNotExist()
-        compose.onNodeWithText("Build the ZLO Android app").assertDoesNotExist()
+        compose.onNodeWithText("Build the ZLO Android app").assertExists()
         compose.onNodeWithText("ZLO v1.3 release checklist & migration notes").assertExists()
     }) { ZloAppRoot(container, null) {} }
     @Test fun inboxLight() = scene("inbox-light", false) { ZloAppRoot(container, null) {} }
@@ -225,9 +221,9 @@ class Screens {
     }
     @Test fun profiles() = scene("profiles", interact = { tab("Profiles") }) { ZloAppRoot(container, null) {} }
     @Test fun computers() = scene("computers", interact = { tab("Computers") }) { ZloAppRoot(container, null) {} }
-    @Test fun profile() = scene("profile-detail") { ProfileDetailScreen(container, "zlo-mobile", {}, {}, {}) }
+    @Test fun profile() = scene("profile-detail") { ProfileDetailScreen(container, mission, "zlo-mobile", {}, {}, {}) { _, _ -> } }
     @Test fun search() = scene("search", interact = {
-        compose.onNodeWithContentDescription("Search & archive").performClick()
+        compose.onNodeWithContentDescription("Search").performClick()
         settle()
         compose.onNode(hasSetTextAction()).performTextInput("ZLO")
     }) { ZloAppRoot(container, null) {} }
@@ -252,7 +248,7 @@ class Screens {
 
     @Test fun unreachable() {
         val hosts = computersFixture(true)
-        scene("computers-unreachable") { ComputersScreen(hosts, {}, {}) }
+        scene("computers-unreachable") { ComputersScreen(hosts, {}, {}, {}) }
     }
 
     private fun pairingScene(failed: Boolean) {
@@ -312,6 +308,10 @@ class Screens {
         scene("connect-progress") { ConnectScreen(probing, "https://studio-mac.tailabc123.ts.net:8443", {}) }
     }
 
+}
+
+/** One conversation, and what opens over it. */
+class ThreadScreens : SceneTest() {
     @Composable private fun Thread(id: String = main) = ThreadScreen(container, id, {}, {}, {})
 
     private fun fixture(id: String, name: String = "thread-$id", interact: () -> Unit = {}) {
@@ -361,7 +361,7 @@ class Screens {
 
     @Test fun newThread() = scene("new-thread") {
         ZloAppRoot(container, null) {}
-        NewThreadBottomSheet(container, "zlo-mobile", {}, {})
+        NewThreadBottomSheet(container, mission, "zlo-mobile", {}, {})
     }
 
     private fun pickerScene(name: String, dark: Boolean) = scene(name, dark, interact = {
@@ -408,7 +408,7 @@ class Screens {
             hasText("Max", substring = true)).assertExists()
     }) {
         ZloAppRoot(container, null) {}
-        NewThreadBottomSheet(container, "zlo-mobile", {}, {})
+        NewThreadBottomSheet(container, mission, "zlo-mobile", {}, {})
     }
 
     @Test fun loadingInspector() {
@@ -502,25 +502,12 @@ class Screens {
                 ZloSectionHeader("Threads")
                 ZloCard {
                     ZloListRow("Resume after network changes", subtitle = "ZLO Mobile", leading = { ProfileMonogram("ZLO Mobile") },
-                        trailing = { StatusPill(InboxStatus.WORKING) })
+                        trailing = { StatusMark(Mark.WORKING) })
                     ZloListRow("Release checklist", subtitle = "Studio", leading = { ProfileMonogram("Studio") },
-                        trailing = { StatusPill(InboxStatus.DONE) })
+                        trailing = { StatusMark(Mark.NEW) })
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
-                    StatusPill(InboxStatus.NEEDS_INPUT)
-                    StatusPill(InboxStatus.FAILED)
-                    SnoozedMark()
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
-                    StatusPill(InboxStatus.BACKGROUND)
-                    StatusPill(InboxStatus.INTERRUPTED)
-                    StatusPill(InboxStatus.LIMITED)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
-                    StatusPill(InboxStatus.STOPPED)
-                    StatusPill(InboxStatus.WOKE)
-                    StatusPill(InboxStatus.UNKNOWN)
-                }
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.lg)) { Mark.entries.forEach { StatusMark(it) } }
+                com.zlo.mobile.core.ui.kit.DitherProgress(3, 7, ZloTheme.colors.statusWorking)
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                     ZloChip("All", true, {})
                     ZloChip("Pinned", false, {})
@@ -541,7 +528,7 @@ class Screens {
                 ZloSkeletonLine(Modifier.fillMaxWidth(.68f))
                 ZloEmptyState("No pinned threads", "Pin a thread to keep it here.")
             }
-            ZloBottomBar(ZloTab.Garden, waiting = 2) {}
+            ZloBottomBar(ZloTab.Inbox, waiting = 2) {}
         }
     }
 }

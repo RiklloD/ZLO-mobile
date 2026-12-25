@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.inspector
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,16 +11,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,7 +32,6 @@ import kotlinx.coroutines.launch
 
 private enum class InspectorTab(val title: String) { Subagents("Subagents"), Queue("Queue"), Git("Git") }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThreadInspectorSheet(
     container: AppContainer,
@@ -52,7 +42,7 @@ fun ThreadInspectorSheet(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val notify: (String) -> Unit = remember(snackbar, scope) {
-        { msg -> scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(msg) } }
+        { msg -> scope.launch { snackbar.show(msg) } }
     }
     val repository = container.repository
     val subagents = remember(threadId) { SubagentsState(repository, threadId, scope, notify) }
@@ -73,7 +63,7 @@ fun ThreadInspectorSheet(
         ) {
             Column(Modifier.fillMaxSize()) {
                 ZloTopBar("Inspector") {
-                    IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "Close inspector") }
+                    IconButton(onClick = onDismiss) { Icon(Glyph.Close, "Close inspector") }
                 }
                 val tabs = InspectorTab.entries
                 val colors = ZloTheme.colors
@@ -85,7 +75,7 @@ fun ThreadInspectorSheet(
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                                 Text(tabLabel(tab, subagents, queue, git), maxLines = 1,
-                                    style = MaterialTheme.typography.titleSmall, overflow = TextOverflow.Ellipsis,
+                                    style = ZloTheme.type.titleSmall, overflow = TextOverflow.Ellipsis,
                                     color = if (selected) colors.textPrimary else colors.textSecondary)
                             }
                             HorizontalDivider(thickness = 1.dp, color = if (selected) colors.textPrimary else colors.hairline)

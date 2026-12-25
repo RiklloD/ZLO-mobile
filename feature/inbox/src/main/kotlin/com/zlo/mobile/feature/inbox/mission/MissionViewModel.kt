@@ -2,6 +2,7 @@ package com.zlo.mobile.feature.inbox.mission
 
 import androidx.lifecycle.viewModelScope
 import com.zlo.mobile.core.model.AppContainer
+import com.zlo.mobile.core.model.GardenPlace
 import com.zlo.mobile.core.model.MissionLedgerRow
 import com.zlo.mobile.core.model.MissionMap
 import com.zlo.mobile.core.model.MissionSnapshot
@@ -9,16 +10,13 @@ import com.zlo.mobile.core.model.MissionSupport
 import com.zlo.mobile.core.model.ZloRepository
 import com.zlo.mobile.feature.inbox.state.InboxBaseViewModel
 import com.zlo.mobile.feature.inbox.state.ProfileIconLoader
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -27,7 +25,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
 
-/** The garden as it is drawn: the computer's map without what the person just answered or put away. */
+/** The mission as it is drawn: the computer's map without what the person just answered or put away. */
 data class MissionUi(
     val environmentId: String? = null,
     val support: MissionSupport = MissionSupport.UNKNOWN,
@@ -55,10 +53,7 @@ data class MissionUi(
     }
 }
 
-/**
- * One for the whole app, so that an answer given on the Desk is gone from the Garden in the same
- * moment, and one live connection serves every screen.
- */
+/** One for the whole app, so that an answer given on one screen is gone from every other in the same moment, and one live connection serves them all. */
 class MissionViewModel(container: AppContainer) : InboxBaseViewModel(container) {
     val mission = MissionActions(viewModelScope, repository)
     val icons = ProfileIconLoader(viewModelScope, repository)
@@ -80,6 +75,13 @@ class MissionViewModel(container: AppContainer) : InboxBaseViewModel(container) 
     }
 
     fun dismissNova(id: Long) = repository.clearNovaDirective(id)
+
+    /** Her conversation opens at once where the phone knows it; what the person had before them reaches her meanwhile. */
+    fun openNova(place: GardenPlace, open: (String) -> Unit) {
+        val known = ui.value.map?.novaThreadId
+        if (known != null) open(known)
+        mission.askNova(place) { if (it != known) open(it) }
+    }
 
     override suspend fun refreshNow() = coroutineScope {
         val map = async { repository.refreshMission() }
@@ -133,53 +135,5 @@ class HistoryLoader(private val repository: ZloRepository) {
             },
             { was.copy(loading = false, error = it.message ?: "Older work could not be read.") },
         )
-    }
-}
-
-@OptIn(FlowPreview::class)
-class HistoryViewModel(container: AppContainer, profileId: String?) : InboxBaseViewModel(container) {
-    private val loader = HistoryLoader(repository)
-    val state: StateFlow<HistoryUi> = loader.state
-
-    private val _query = MutableStateFlow("")
-    val query: StateFlow<String> = _query.asStateFlow()
-    private val _profileId = MutableStateFlow(profileId)
-    val profileId: StateFlow<String?> = _profileId.asStateFlow()
-
-    private data class Asked(val environmentId: String?, val settled: Long, val latest: Long, val supported: Boolean)
-
-    init {
-        viewModelScope.launch {
-            combine(
-                // Read again when the computer changes, or what it has put away does.
-                repository.missionState.map { s ->
-                    val all = s.map?.profiles.orEmpty()
-                    Asked(s.environmentId, all.sumOf { it.settledCount }, all.maxOfOrNull { it.lastSettledAt ?: 0L } ?: 0L,
-                        s.support == MissionSupport.SUPPORTED)
-                }.distinctUntilChanged(),
-                _query.debounce { if (it.isEmpty()) 0L else 300L },
-                _profileId,
-            ) { asked, words, whose -> Triple(asked, words, whose) }.collectLatest { (asked, words, whose) ->
-                val on = asked.environmentId
-                if (on != null && asked.supported) loader.first(on, whose, words)
-            }
-        }
-    }
-
-    fun setQuery(words: String) {
-        _query.value = words
-    }
-
-    fun setProfile(id: String?) {
-        _profileId.value = id
-    }
-
-    fun older() {
-        viewModelScope.launch { loader.more(_profileId.value, _query.value) }
-    }
-
-    fun again() {
-        val on = repository.missionState.value.environmentId ?: return
-        viewModelScope.launch { loader.first(on, _profileId.value, _query.value) }
     }
 }

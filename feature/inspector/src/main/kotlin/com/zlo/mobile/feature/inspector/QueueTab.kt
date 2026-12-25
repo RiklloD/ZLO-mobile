@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.inspector
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,21 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -155,7 +141,7 @@ internal fun QueueTab(state: QueueState, modifier: Modifier = Modifier) {
                     Text(
                         text = "No messages waiting. Add a follow-up below.",
                         modifier = Modifier.padding(vertical = 8.dp),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = ZloTheme.type.bodyMedium,
                         color = ZloTheme.colors.textSecondary,
                     )
                 }
@@ -237,9 +223,9 @@ private fun QueueHeader(
                 queue.running -> "After this run"
                 else -> "Ready to send"
             }
-            Text(label, style = MaterialTheme.typography.titleMedium,
+            Text(label, style = ZloTheme.type.titleMedium,
                 color = if (queue.held) colors.statusNeedsInput else colors.textPrimary)
-            if (queue.held) Text(queue.holdReason.describe(), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            if (queue.held) Text(queue.holdReason.describe(), style = ZloTheme.type.bodySmall, color = colors.textSecondary)
         }
         if (queue.held) ZloPrimaryButton("Resume", onRelease, enabled = enabled)
         else ZloTextButton("Pause queue", onHold, enabled = enabled)
@@ -267,22 +253,22 @@ private fun QueueItemRow(
             index == 0 -> "Next"
             else -> "Message ${index + 1}"
         }
-        Text(label, style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+        Text(label, style = ZloTheme.type.labelMedium, color = colors.textSecondary)
         Text(item.text.ifBlank { "(empty message)" }, Modifier.padding(vertical = 6.dp),
-            style = MaterialTheme.typography.bodyLarge, maxLines = 5, overflow = TextOverflow.Ellipsis)
+            style = ZloTheme.type.bodyLarge, maxLines = 5, overflow = TextOverflow.Ellipsis)
         if (!item.isSending) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (onUp != null || onDown != null) {
                 IconButton(onClick = { onUp?.invoke() }, enabled = enabled && onUp != null) {
-                    Icon(Icons.Filled.KeyboardArrowUp, "Move message ${index + 1} up")
+                    Icon(Glyph.ChevronUp, "Move message ${index + 1} up")
                 }
                 IconButton(onClick = { onDown?.invoke() }, enabled = enabled && onDown != null) {
-                    Icon(Icons.Filled.KeyboardArrowDown, "Move message ${index + 1} down")
+                    Icon(Glyph.ChevronDown, "Move message ${index + 1} down")
                 }
             }
             Spacer(Modifier.weight(1f))
             ZloTextButton("Send now", onSendNow, enabled = enabled)
-            IconButton(onClick = onEdit, enabled = enabled) { Icon(Icons.Filled.Edit, "Edit message ${index + 1}", Modifier.size(18.dp)) }
-            IconButton(onClick = onRemove, enabled = enabled) { Icon(Icons.Filled.DeleteOutline, "Remove message ${index + 1}", Modifier.size(20.dp)) }
+            IconButton(onClick = onEdit, enabled = enabled) { Icon(Glyph.Edit, "Edit message ${index + 1}", Modifier.size(18.dp)) }
+            IconButton(onClick = onRemove, enabled = enabled) { Icon(Glyph.Trash, "Remove message ${index + 1}", Modifier.size(20.dp)) }
         }
     }
 }
@@ -315,7 +301,7 @@ private fun QuickAddBar(enabled: Boolean, onAdd: (String) -> Unit) {
             },
             enabled = enabled && text.isNotBlank(),
         ) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Add to queue")
+            Icon(Glyph.Up, description = "Add to queue")
         }
     }
 }

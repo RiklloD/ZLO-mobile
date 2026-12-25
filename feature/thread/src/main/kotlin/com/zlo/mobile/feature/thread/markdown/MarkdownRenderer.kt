@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.thread.markdown
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,15 +26,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.CheckBox
-import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,7 +64,7 @@ fun MarkdownContent(
     blocks: List<MarkdownBlock>,
     modifier: Modifier = Modifier,
     color: Color = ZloTheme.colors.textPrimary,
-    baseStyle: TextStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
+    baseStyle: TextStyle = ZloTheme.type.bodyLarge.copy(lineHeight = 25.sp),
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         blocks.forEach { block -> MarkdownBlockView(block, color, baseStyle) }
@@ -85,10 +77,10 @@ private fun MarkdownBlockView(block: MarkdownBlock, color: Color, baseStyle: Tex
     when (block) {
         is MarkdownBlock.Heading -> {
             val style = when (block.level) {
-                1 -> MaterialTheme.typography.headlineSmall
-                2 -> MaterialTheme.typography.titleLarge
-                3 -> MaterialTheme.typography.titleMedium
-                else -> MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                1 -> ZloTheme.type.headlineSmall
+                2 -> ZloTheme.type.titleLarge
+                3 -> ZloTheme.type.titleMedium
+                else -> ZloTheme.type.titleSmall.copy(fontWeight = FontWeight.SemiBold)
             }
             InlineText(block.inlines, style, color, modifier = Modifier.padding(top = if (block.level <= 2) 4.dp else 0.dp))
         }
@@ -122,8 +114,8 @@ private fun ListView(items: List<ListItem>, ordered: Boolean, start: Int, color:
                 Box(Modifier.width(markerWidth), contentAlignment = Alignment.TopStart) {
                     when {
                         item.checked != null -> Icon(
-                            imageVector = if (item.checked) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
-                            contentDescription = if (item.checked) "Done" else "Not done",
+                            image = if (item.checked) Glyph.Boxed else Glyph.Box,
+                            description = if (item.checked) "Done" else "Not done",
                             tint = if (item.checked) colors.statusDone else colors.textSecondary,
                             modifier = Modifier.padding(top = 3.dp).size(14.dp),
                         )
@@ -176,7 +168,7 @@ private fun TableView(table: MarkdownBlock.Table, color: Color) {
 
 @Composable
 private fun TableCell(cell: List<InlineRun>, width: androidx.compose.ui.unit.Dp, align: TableAlign?, color: Color, header: Boolean) {
-    val style = MaterialTheme.typography.bodyMedium.copy(
+    val style = ZloTheme.type.bodyMedium.copy(
         fontWeight = if (header) FontWeight.SemiBold else FontWeight.Normal,
         textAlign = when (align) {
             TableAlign.CENTER -> TextAlign.Center
@@ -190,7 +182,7 @@ private fun TableCell(cell: List<InlineRun>, width: androidx.compose.ui.unit.Dp,
 @Composable
 fun InlineText(runs: List<InlineRun>, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
     val colors = ZloTheme.colors
-    val linkColor = MaterialTheme.colorScheme.primary
+    val linkColor = ZloTheme.colors.textPrimary
     val annotated = remember(runs, linkColor, colors.codeBg) { runs.toAnnotatedString(linkColor, colors.codeBg) }
     Text(text = annotated, style = style, color = color, modifier = modifier)
 }
@@ -291,12 +283,12 @@ fun CodeBlockView(language: String?, code: String, isClosed: Boolean = true, mod
         ) {
             Text(
                 text = language?.lowercase() ?: "code",
-                style = MaterialTheme.typography.labelSmall,
+                style = ZloTheme.type.labelSmall,
                 color = colors.textSecondary,
                 modifier = Modifier.weight(1f),
             )
             if (!isClosed) {
-                Text("streaming…", style = MaterialTheme.typography.labelSmall, color = colors.statusWorking)
+                Text("streaming…", style = ZloTheme.type.labelSmall, color = colors.statusWorking)
                 Spacer(Modifier.width(8.dp))
             }
             Row(
@@ -318,15 +310,15 @@ fun CodeBlockView(language: String?, code: String, isClosed: Boolean = true, mod
                 ) { isCopied ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = if (isCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                            contentDescription = null,
+                            image = if (isCopied) Glyph.Check else Glyph.Copy,
+                            description = null,
                             tint = if (isCopied) colors.statusDone else colors.textSecondary,
                             modifier = Modifier.size(14.dp),
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
                             text = if (isCopied) "Copied" else "Copy",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = ZloTheme.type.labelMedium,
                             color = if (isCopied) colors.statusDone else colors.textSecondary,
                         )
                     }
@@ -340,7 +332,6 @@ fun CodeBlockView(language: String?, code: String, isClosed: Boolean = true, mod
                 text = highlighted,
                 style = TextStyle(fontFamily = GeistMono, fontSize = 13.sp, lineHeight = 20.sp),
                 color = palette.plain,
-                softWrap = false,
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 10.dp)

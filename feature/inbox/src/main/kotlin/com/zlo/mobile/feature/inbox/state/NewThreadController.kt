@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.zlo.mobile.core.model.AppContainer
 import com.zlo.mobile.core.model.AttachmentLimits
+import com.zlo.mobile.core.model.GardenPlace
 import com.zlo.mobile.core.model.MissionSupport
 import com.zlo.mobile.core.model.NewThreadDraft
 import com.zlo.mobile.core.model.ProductInboundAttachment
@@ -142,8 +143,22 @@ class NewThreadController(
             ?: repository.inboxState.value.profiles.firstOrNull { it.profileId == id }?.displayName
             ?: id
 
-    /** What is started is a project in the garden. */
-    val isProject: Boolean = repository.missionState.value.support == MissionSupport.SUPPORTED
+    /** Nova decides whose it is and what to do about it. Only where the computer has her. */
+    val hasNova: Boolean = repository.missionState.value.support == MissionSupport.SUPPORTED
+    var toNova by mutableStateOf(false)
+        private set
+    var novaError by mutableStateOf<String?>(null)
+        private set
+
+    fun chooseNova() {
+        if (!profileLocked) toNova = true
+    }
+
+    /** The profiles used last, and always the chosen one. */
+    fun recentProfiles(most: Int = 5): List<String> {
+        val recent = repository.inboxState.value.profiles.sortedByDescending { it.lastUsedAt ?: 0L }.map { it.profileId }
+        return if (profileId in recent.take(most)) recent.take(most) else listOf(profileId) + recent.filter { it != profileId }.take(most - 1)
+    }
 
     val profileLocked: Boolean get() = createdThreadId != null
 
@@ -155,6 +170,7 @@ class NewThreadController(
 
     fun selectProfile(id: String) {
         if (profileLocked) return
+        toNova = false
         profileId = id
         if (!routeTouched) applyProfileDefaults()
     }
@@ -254,6 +270,8 @@ class NewThreadController(
         if (!canLaunch) return
         launching = true
         failure = null
+        novaError = null
+        if (toNova) return tellNova(onCreated)
         scope.launch {
             val result = try {
                 saga.run(currentDraft(), attachments.map { it.payload }) { currentStep = it }
@@ -272,6 +290,24 @@ class NewThreadController(
                     clientActionId = result.draft.clientActionId
                 }
             }
+        }
+    }
+
+    private fun tellNova(onOpened: (String) -> Unit) {
+        scope.launch {
+            val on = repository.missionState.value.environmentId
+            val thread = if (on == null) null else repository.novaThread(on, GardenPlace())
+            val sent = thread?.mapCatching { t ->
+                repository.sendMessage(t.threadId, prompt.trim(), attachments.map { it.payload }, clientActionId).getOrThrow()
+                t.threadId
+            }
+            launching = false
+            sent?.onSuccess {
+                finished = true
+                drafts.clearDraft()
+                onOpened(it)
+            }
+            if (sent?.isSuccess != true) novaError = sent?.exceptionOrNull()?.message ?: "Nova could not be reached."
         }
     }
 

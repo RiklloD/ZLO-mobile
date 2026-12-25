@@ -1,6 +1,5 @@
 package com.zlo.mobile.core.net
 
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.zlo.mobile.core.model.RouteKind
 import com.zlo.mobile.core.model.SavedEnvironment
 import com.zlo.mobile.core.model.SavedRoute
@@ -91,8 +90,8 @@ class ThreadMoveTest {
         laptop.start()
         dir = Files.createTempDirectory("zlo-thread-move").toFile()
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        val prefs = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "test.preferences_pb") }
-        val store = DataStoreConnectionStore(prefs, SecureTokenStore(prefs, FakeCipher()), null)
+        val prefs = PrefsFile(File(dir, "test.preferences_pb"))
+        val store = SavedConnectionStore(prefs, SecureTokenStore(prefs, FakeCipher()))
         fun env(id: String, label: String, server: MockWebServer) =
             SavedEnvironment(id, label, listOf(SavedRoute(RouteKind.LOCAL_DEV, server.url("/").toString().trimEnd('/'))))
         runBlocking {
@@ -102,8 +101,8 @@ class ThreadMoveTest {
         val http = ZloHttp.baseClient(store::confirmedInsecureHosts)
         val api = ZloApiClient(http)
         repo = RealZloRepository(
-            api, ZloSseClient(http), store, ActiveConnection(store, api), LocalInboxCache(dir), scope,
-            ThreadMover(api, store, rateWaitMillis = 5),
+            api, ZloSseClient(http), store, ActiveConnection(store, api), LocalInboxCache(dir), scope = scope,
+            mover = ThreadMover(api, store, rateWaitMillis = 5),
         )
     }
 

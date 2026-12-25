@@ -100,6 +100,12 @@ interface ZloRepository {
         cursor: String? = null,
     ): Result<TimelinePage>
 
+    /** What the phone kept of a conversation, to show until [fetchTimeline] answers. */
+    suspend fun keptTimeline(threadId: String): TimelinePage?
+
+    /** Reads a conversation ahead of time, unless what is kept is newer than [changedAt]. */
+    suspend fun warmTimeline(threadId: String, changedAt: Long)
+
     suspend fun sendMessage(
         threadId: String,
         content: String,
@@ -193,6 +199,7 @@ interface ZloRepository {
     fun observeInboxEvents(): Flow<InboxStreamEvent>
     fun observeThreadEvents(threadId: String): Flow<ThreadStreamEvent>
     fun stopAllStreams()
+    fun resumeStreams()
 }
 
 interface DraftStore {

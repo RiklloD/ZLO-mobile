@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.inspector.diff
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,8 +11,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -117,17 +116,17 @@ private fun DiffFileHeader(file: DiffFile) {
         Text(
             text = file.displayPath,
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+            style = ZloTheme.type.labelSmall.copy(fontSize = 12.sp),
             fontWeight = FontWeight.SemiBold,
             color = colors.textPrimary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         if (file.additions > 0) {
-            Text("+${file.additions}", style = MaterialTheme.typography.labelSmall, color = colors.diffAdded)
+            Text("+${file.additions}", style = ZloTheme.type.labelSmall, color = colors.diffAdded)
         }
         if (file.deletions > 0) {
-            Text("−${file.deletions}", style = MaterialTheme.typography.labelSmall, color = colors.diffRemoved)
+            Text("−${file.deletions}", style = ZloTheme.type.labelSmall, color = colors.diffRemoved)
         }
     }
 }
@@ -159,7 +158,6 @@ private fun DiffLineRow(line: DiffLine, digits: Int) {
             modifier = Modifier.padding(end = 12.dp),
             style = DiffTextStyle,
             color = lerp(colors.textPrimary, fg, .55f),
-            softWrap = true,
         )
     }
 }
@@ -189,7 +187,7 @@ private fun DiffNotice(text: String) {
             .clip(RoundedCornerShape(8.dp))
             .background(colors.surfaceElevated)
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        style = MaterialTheme.typography.bodySmall,
+        style = ZloTheme.type.bodySmall,
         color = colors.textSecondary,
     )
 }

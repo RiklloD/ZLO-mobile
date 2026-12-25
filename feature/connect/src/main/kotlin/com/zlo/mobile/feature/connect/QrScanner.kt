@@ -1,15 +1,11 @@
 package com.zlo.mobile.feature.connect
 
+import com.zlo.mobile.core.ui.kit.*
 import android.Manifest
 import android.content.pm.PackageManager
+import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -20,9 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,17 +36,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.NotFoundException
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.common.HybridBinarizer
 import com.zlo.mobile.core.ui.theme.ZloTheme
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Camera preview that decodes the first QR code it sees (ZXing on the Y plane) and
@@ -82,7 +68,7 @@ internal fun QrScannerPanel(
 
     val colors = ZloTheme.colors
     val haptics = LocalHapticFeedback.current
-    val accent = MaterialTheme.colorScheme.primary
+    val accent = ZloTheme.colors.textPrimary
     Column(modifier = modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
@@ -122,7 +108,7 @@ internal fun QrScannerPanel(
                 }
                 denied -> Text(
                     "Camera access is off. Allow it in Settings, or enter the address instead.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = ZloTheme.type.bodyMedium,
                     color = colors.textSecondary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(24.dp),
@@ -137,7 +123,7 @@ internal fun QrScannerPanel(
         ) {
             Text(
                 "Point at the QR code in ZLO → Settings → Computers.",
-                style = MaterialTheme.typography.bodySmall,
+                style = ZloTheme.type.bodySmall,
                 color = colors.textSecondary,
                 textAlign = TextAlign.Center,
             )
@@ -149,84 +135,20 @@ internal fun QrScannerPanel(
 @Composable
 private fun CameraQrPreview(onResult: (String) -> Unit) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val latestOnResult by rememberUpdatedState(onResult)
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-    val delivered = remember { AtomicBoolean(false) }
-    val previewView = remember {
-        PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val providerFuture = ProcessCameraProvider.getInstance(context)
-        var provider: ProcessCameraProvider? = null
-        providerFuture.addListener(
-            {
-                val p = runCatching { providerFuture.get() }.getOrNull() ?: return@addListener
-                provider = p
-                val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
-                val analysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
-                val decoder = QrDecoder()
-                analysis.setAnalyzer(analysisExecutor) { image ->
-                    val text = image.use { decoder.decode(it) }
-                    if (text != null && delivered.compareAndSet(false, true)) {
-                        ContextCompat.getMainExecutor(context).execute { latestOnResult(text) }
-                    }
-                }
-                runCatching {
-                    p.unbindAll()
-                    p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-                }
-            },
-            ContextCompat.getMainExecutor(context),
-        )
+    val latest by rememberUpdatedState(onResult)
+    val owner = LocalLifecycleOwner.current
+    val view = remember { TextureView(context) }
+    // The camera is let go of when the app is left, and taken up again when it is back.
+    DisposableEffect(owner, view) {
+        val camera = QrCamera(context, view) { latest(it) }
+        val watch = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) camera.start() else if (event == Lifecycle.Event.ON_STOP) camera.stop()
+        }
+        owner.lifecycle.addObserver(watch)
         onDispose {
-            runCatching { provider?.unbindAll() }
-            analysisExecutor.shutdown()
+            owner.lifecycle.removeObserver(watch)
+            camera.stop()
         }
     }
-
-    AndroidView(factory = { previewView }, modifier = Modifier.fillMaxWidth().aspectRatio(1f))
-}
-
-/** ZXing QR decoding of the luminance (Y) plane of a YUV_420_888 frame. */
-private class QrDecoder {
-    private val reader = MultiFormatReader().apply {
-        setHints(
-            mapOf(
-                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-                DecodeHintType.TRY_HARDER to true,
-            ),
-        )
-    }
-
-    fun decode(image: ImageProxy): String? {
-        val plane = image.planes.firstOrNull() ?: return null
-        val buffer = plane.buffer
-        val rowStride = plane.rowStride
-        val width = image.width
-        val height = image.height
-        val data = ByteArray(width * height)
-        buffer.rewind()
-        val row = ByteArray(rowStride)
-        for (y in 0 until height) {
-            val remaining = buffer.remaining()
-            if (remaining <= 0) break
-            val len = minOf(rowStride, remaining)
-            buffer.get(row, 0, len)
-            System.arraycopy(row, 0, data, y * width, minOf(width, len))
-        }
-        val source = PlanarYUVLuminanceSource(data, width, height, 0, 0, width, height, false)
-        return try {
-            reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text
-        } catch (_: NotFoundException) {
-            null
-        } catch (_: Exception) {
-            null
-        } finally {
-            reader.reset()
-        }
-    }
+    AndroidView(factory = { view }, modifier = Modifier.fillMaxWidth().aspectRatio(1f))
 }

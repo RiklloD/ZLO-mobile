@@ -26,8 +26,8 @@ android {
         applicationId = "com.zlo.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.8.0"
+        versionCode = 10
+        versionName = "0.9.0"
     }
 
     signingConfigs {
@@ -46,8 +46,10 @@ android {
             signingConfig = signingConfigs.findByName("release")
             // R8 makes Compose several times faster than an unshrunk build
             // (inlined lambdas, removed debug paths, AOT-friendly dex).
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // `-Pprofile` builds what scripts/profile.sh records from: the same code under its own names.
+            val recording = providers.gradleProperty("profile").isPresent
+            isMinifyEnabled = !recording
+            isShrinkResources = !recording
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -64,10 +66,21 @@ android {
         jvmTarget = "17"
     }
 
-    buildFeatures {
-        compose = true
-        buildConfig = true
+    buildFeatures { compose = true }
+
+    // The app speaks English; a library's hundred translations of "Close" don't ship with it.
+    androidResources { localeFilters += "en" }
+
+    packaging {
+        // Phones are ARM. The one native library is Compose's, for paths before Android 14.
+        if (!providers.gradleProperty("x86").isPresent) jniLibs.excludes += setOf("lib/x86/**", "lib/x86_64/**")
+        resources.excludes += setOf(
+            "META-INF/**", "kotlin/**", "**/*.kotlin_builtins", "DebugProbesKt.bin", "kotlin-tooling-metadata.json",
+            // OkHttp's list of public domains is for cookies, and there are none.
+            "okhttp3/internal/publicsuffix/**",
+        )
     }
+    dependenciesInfo { includeInApk = false }
 }
 
 dependencies {
@@ -84,9 +97,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.coroutines.android)
     // Installs the baseline profiles Compose and the other AndroidX libraries ship,
     // so first launch and first scroll run precompiled code instead of the interpreter.
@@ -107,8 +118,12 @@ if (providers.gradleProperty("screens").isPresent) {
     tasks.withType<Test>().configureEach {
         systemProperty("screens.dir", rootProject.layout.buildDirectory.dir("screens").get().asFile)
         systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
-        maxHeapSize = "3g"
-        maxParallelForks = 2 // one per scene class
+        // Each fork unpacks Android's native libraries: here, not in a /tmp that may be small or full.
+        val scratch = layout.buildDirectory.dir("tmp/scenes").get().asFile
+        doFirst { scratch.mkdirs() }
+        systemProperty("java.io.tmpdir", scratch.path)
+        maxHeapSize = "2g"
+        maxParallelForks = 3 // one per scene class
         outputs.upToDateWhen { false }
     }
 }

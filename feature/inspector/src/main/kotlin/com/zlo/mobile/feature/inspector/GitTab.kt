@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.inspector
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,19 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -262,7 +250,7 @@ internal fun GitTab(state: GitState, modifier: Modifier = Modifier) {
                         Text(
                             text = if (status.changes.isEmpty()) "Working tree clean." else "No ${state.diffScope.label.lowercase()} changes.",
                             modifier = Modifier.padding(vertical = 8.dp),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = ZloTheme.type.bodyMedium,
                             color = ZloTheme.colors.textSecondary,
                         )
                     }
@@ -326,17 +314,17 @@ private fun GitHeader(
     var options by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(branch.name.ifBlank { "HEAD" }, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+            Text(branch.name.ifBlank { "HEAD" }, style = ZloTheme.type.titleMedium, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
             val tracking = listOfNotNull(branch.upstream, if (branch.ahead > 0) "↑${branch.ahead}" else null,
                 if (branch.behind > 0) "↓${branch.behind}" else null).joinToString("  ")
-            if (tracking.isNotEmpty()) Text(tracking, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary,
+            if (tracking.isNotEmpty()) Text(tracking, style = ZloTheme.type.labelSmall, color = colors.textSecondary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        IconButton(onClick = onRefresh, enabled = !busy) { Icon(Icons.Filled.Refresh, "Refresh Git status") }
+        IconButton(onClick = onRefresh, enabled = !busy) { Icon(Glyph.Refresh, "Refresh Git status") }
         if (status.checkpoint) Box {
-            IconButton(onClick = { options = true }) { Icon(Icons.Filled.MoreHoriz, "Git actions") }
-            DropdownMenu(options, { options = false }, containerColor = colors.surfaceElevated) {
+            IconButton(onClick = { options = true }) { Icon(Glyph.More, "Git actions") }
+            DropdownMenu(options, { options = false }) {
                 DropdownMenuItem(text = { Text("Undo last turn", color = colors.danger) }, enabled = !busy,
                     onClick = { options = false; onUndoTurn() })
             }
@@ -345,10 +333,10 @@ private fun GitHeader(
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box {
             Row(Modifier.clickable { scopes = true }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(scope.label, style = MaterialTheme.typography.titleSmall)
-                Icon(Icons.Filled.ExpandMore, "Filter changes", Modifier.size(18.dp))
+                Text(scope.label, style = ZloTheme.type.titleSmall)
+                Icon(Glyph.ChevronDown, "Filter changes", Modifier.size(18.dp))
             }
-            DropdownMenu(scopes, { scopes = false }, containerColor = colors.surfaceElevated) {
+            DropdownMenu(scopes, { scopes = false }) {
                 GitDiffScope.entries.filter { status.checkpoint || it != GitDiffScope.TURN }.forEach { choice ->
                     DropdownMenuItem(text = { Text(choice.label) }, onClick = { scopes = false; onScope(choice) })
                 }
@@ -357,7 +345,7 @@ private fun GitHeader(
         Spacer(Modifier.weight(1f))
         if (hasChanges) ZloTextButton("View full diff", onFullDiff)
     }
-    if (status.truncated) Text("Only some files are shown.", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+    if (status.truncated) Text("Only some files are shown.", style = ZloTheme.type.bodySmall, color = colors.textSecondary)
 }
 
 @Composable
@@ -376,7 +364,7 @@ private fun GitChangeRow(
         Row(Modifier.weight(1f).clickable(onClick = onOpen).heightIn(min = 64.dp).padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(change.path.fileName(), style = MaterialTheme.typography.titleSmall,
+                Text(change.path.fileName(), style = ZloTheme.type.titleSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val kind = when {
                     change.isUntracked -> "New"
@@ -388,19 +376,19 @@ private fun GitChangeRow(
                 }
                 val detail = listOfNotNull(if (change.isStaged) "Staged" else null, kind,
                     change.path.substringBeforeLast('/', "").ifBlank { null }).joinToString(" · ")
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary,
+                Text(detail, style = ZloTheme.type.bodySmall, color = colors.textSecondary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             counts?.let { (added, removed) ->
-                Text("+$added", style = MaterialTheme.typography.labelSmall, color = colors.diffAdded)
-                Text("−$removed", style = MaterialTheme.typography.labelSmall, color = colors.diffRemoved)
+                Text("+$added", style = ZloTheme.type.labelSmall, color = colors.diffAdded)
+                Text("−$removed", style = ZloTheme.type.labelSmall, color = colors.diffRemoved)
             }
         }
         Box {
             IconButton(onClick = { expanded = true }, enabled = enabled) {
-                Icon(Icons.Filled.MoreHoriz, "Actions for ${change.path}", tint = colors.textSecondary)
+                Icon(Glyph.More, "Actions for ${change.path}", tint = colors.textSecondary)
             }
-            DropdownMenu(expanded, { expanded = false }, containerColor = colors.surfaceElevated) {
+            DropdownMenu(expanded, { expanded = false }) {
                 DropdownMenuItem(text = { Text(if (change.isStaged) "Unstage" else "Stage") },
                     onClick = { expanded = false; onToggleStage() })
                 DropdownMenuItem(text = { Text(if (change.isUntracked) "Delete file" else "Discard changes", color = colors.danger) },
@@ -420,12 +408,12 @@ private fun androidx.compose.foundation.layout.ColumnScope.DiffPane(state: GitSt
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = state::closeDiff) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to changes")
+            Icon(Glyph.Back, description = "Back to changes")
         }
         Text(
             text = if (state.openPath == ALL_FILES) state.diffScope.label else "Changes",
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.labelSmall,
+            style = ZloTheme.type.labelSmall,
             color = colors.textPrimary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,

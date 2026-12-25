@@ -1,13 +1,9 @@
 package com.zlo.mobile.feature.inbox.ui
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,54 +12,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,31 +40,45 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.zlo.mobile.core.model.AppContainer
 import com.zlo.mobile.core.ui.components.ModelPickerSheet
 import com.zlo.mobile.core.ui.components.ModelPill
 import com.zlo.mobile.core.ui.components.ProfileMonogram
+import com.zlo.mobile.core.ui.components.ZloListRow
+import com.zlo.mobile.core.ui.components.ZloNotice
+import com.zlo.mobile.core.ui.components.ZloTextField
+import com.zlo.mobile.core.ui.kit.CircularProgressIndicator
+import com.zlo.mobile.core.ui.kit.DropdownMenu
+import com.zlo.mobile.core.ui.kit.DropdownMenuItem
+import com.zlo.mobile.core.ui.kit.FilledIconButton
+import com.zlo.mobile.core.ui.kit.Glyph
+import com.zlo.mobile.core.ui.kit.Icon
+import com.zlo.mobile.core.ui.kit.IconButton
+import com.zlo.mobile.core.ui.kit.OutlinedTextField
+import com.zlo.mobile.core.ui.kit.Sheet
+import com.zlo.mobile.core.ui.kit.Text
+import com.zlo.mobile.core.ui.kit.TextButton
+import com.zlo.mobile.core.ui.kit.Thumbnail
+import com.zlo.mobile.core.ui.theme.Radius
+import com.zlo.mobile.core.ui.theme.Space
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.inbox.domain.ProfileSectionModel
 import com.zlo.mobile.feature.inbox.domain.RouteSelection
+import com.zlo.mobile.feature.inbox.mission.MissionViewModel
 import com.zlo.mobile.feature.inbox.state.NewThreadController
 import com.zlo.mobile.feature.inbox.state.PendingAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Words first: the keyboard is up, whom it is for is one press, and the rest has a default. */
 @Composable
 internal fun NewThreadSheet(
     container: AppContainer,
+    mission: MissionViewModel,
     initialProfileId: String?,
     initialPrompt: String?,
     onDismiss: () -> Unit,
@@ -110,50 +87,14 @@ internal fun NewThreadSheet(
     val scope = rememberCoroutineScope()
     val controller = remember(container) { NewThreadController(container, scope, initialProfileId, initialPrompt) }
     LaunchedEffect(controller) { controller.start() }
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { !controller.launching },
-    )
     var pickingProfile by remember { mutableStateOf(false) }
     var pickingModel by remember { mutableStateOf(false) }
-    val c = ZloTheme.colors
 
-    ModalBottomSheet(
-        onDismissRequest = { controller.dismiss(onDismiss) },
-        sheetState = sheetState,
-        containerColor = c.surfaceCanvas,
-        contentWindowInsets = { WindowInsets.statusBars },
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding(),
-        ) {
-            AnimatedContent(
-                targetState = pickingProfile,
-                transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(100)) },
-                label = "composerMode",
-            ) { picking ->
-                if (picking) {
-                    ProfilePicker(
-                        controller = controller,
-                        onPicked = { id ->
-                            controller.selectProfile(id)
-                            pickingProfile = false
-                        },
-                        onBack = { pickingProfile = false },
-                    )
-                } else {
-                    Composer(
-                        controller = controller,
-                        onPickProfile = { if (!controller.profileLocked) pickingProfile = true },
-                        onPickModel = { pickingModel = true },
-                        onClose = { controller.dismiss(onDismiss) },
-                        onLaunch = { controller.launch(onThreadCreated) },
-                    )
-                }
-            }
+    Sheet({ controller.dismiss(onDismiss) }, dismissible = !controller.launching) {
+        if (pickingProfile) {
+            ProfilePicker(controller, { controller.selectProfile(it); pickingProfile = false }) { pickingProfile = false }
+        } else {
+            Composer(controller, mission, { pickingProfile = true }, { pickingModel = true }) { controller.launch(onThreadCreated) }
         }
     }
 
@@ -179,378 +120,151 @@ internal fun NewThreadSheet(
 }
 
 @Composable
-private fun Composer(
-    controller: NewThreadController,
-    onPickProfile: () -> Unit,
-    onPickModel: () -> Unit,
-    onClose: () -> Unit,
-    onLaunch: () -> Unit,
-) {
+private fun Composer(controller: NewThreadController, mission: MissionViewModel, onMoreProfiles: () -> Unit, onPickModel: () -> Unit, onLaunch: () -> Unit) {
     val c = ZloTheme.colors
-    val context = LocalContext.current
+    val resolver = LocalContext.current.contentResolver
     val focus = remember { FocusRequester() }
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri?.let { controller.addAttachment(context.contentResolver, it) }
-    }
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri?.let { controller.addAttachment(context.contentResolver, it) }
-    }
+    fun add(uri: Uri?) = uri?.let { controller.addAttachment(resolver, it) } ?: Unit
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { add(it) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { add(it) }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val idle = !controller.launching
 
-    var options by remember { mutableStateOf(controller.goalEnabled || controller.useWorktree) }
-    var attach by remember { mutableStateOf(false) }
-    Column(Modifier.padding(horizontal = 16.dp)) {
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (controller.isProject) "New project" else "New thread",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = c.textPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onClose, enabled = !controller.launching) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = c.textSecondary)
-                }
-            }
-
-            if (controller.restoredDraft && controller.failure == null) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(c.surfaceElevated)
-                        .padding(start = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        if (controller.createdThreadId != null) "Resuming your draft — the thread already exists" else "Draft restored",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = c.textSecondary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = controller::discardDraft, enabled = !controller.launching) { Text("Discard") }
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    Row(Modifier.heightIn(min = 48.dp)
-                        .clickable(enabled = !controller.profileLocked && !controller.launching, onClick = onPickProfile)
-                        .semantics { contentDescription = "Choose profile" },
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ProfileMonogram(controller.profileName(), size = 28.dp)
-                        Text(controller.profileName(), Modifier.weight(1f, fill = false),
-                            style = MaterialTheme.typography.labelLarge, color = c.textPrimary, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
-                        Icon(if (controller.profileLocked) Icons.Rounded.Lock else Icons.Rounded.KeyboardArrowDown,
-                            null, Modifier.size(18.dp), tint = c.textSecondary)
-                    }
-                }
-                IconButton(onClick = { options = !options }, enabled = !controller.launching) {
-                    Icon(Icons.Rounded.Tune, "Thread options",
-                        tint = if (options || controller.useWorktree || controller.goalEnabled) c.textPrimary else c.textSecondary)
-                }
-            }
-            if (options || controller.useWorktree || controller.goalEnabled) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (controller.supportsWorktrees && (options || controller.useWorktree)) {
-                        DraftOption("Worktree", controller.useWorktree, !controller.launching) { controller.useWorktree = it }
-                    }
-                    if (options || controller.goalEnabled) {
-                        DraftOption("Goal", controller.goalEnabled, !controller.launching) { controller.goalEnabled = it }
-                    }
-                }
-            }
-
-            AnimatedVisibility(controller.goalEnabled) {
-                TextField(
-                    value = controller.goal,
-                    onValueChange = { controller.goal = it },
-                    placeholder = { Text("What does done look like?") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = quietFieldColors(),
-                )
-            }
-
-            Spacer(Modifier.height(8.dp))
-            TextField(
-                value = controller.prompt,
-                onValueChange = { controller.prompt = it },
-                placeholder = { Text("What should we work on?") },
-                minLines = 4,
-                maxLines = 6,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focus),
-                shape = RoundedCornerShape(14.dp),
-                colors = quietFieldColors(),
+    Column {
+        Targets(controller, mission, onMoreProfiles)
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = Space.gutter)) {
+            OutlinedTextField(
+                controller.prompt, { controller.prompt = it }, Modifier.fillMaxWidth().focusRequester(focus), enabled = idle, quiet = true, minLines = 4, maxLines = 12,
+                placeholder = { Text(if (controller.toNova) "Tell Nova. She knows whose it is." else "What should we work on?") },
             )
-
-            if (controller.attachments.isNotEmpty()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    controller.attachments.forEach { att ->
-                        AttachmentChip(att, onRemove = { controller.removeAttachment(att.id) })
-                    }
-                }
+            AnimatedVisibility(controller.goalEnabled && !controller.toNova) {
+                ZloTextField(controller.goal, { controller.goal = it }, "What does done look like?", Modifier.padding(vertical = Space.sm), leading = { Icon(Glyph.Flag, null, Modifier.size(17.dp)) })
             }
-            controller.attachmentError?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = c.statusFailed,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
+            if (controller.attachments.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = Space.sm), Arrangement.spacedBy(Space.sm)) {
+                controller.attachments.forEach { att -> AttachmentChip(att) { controller.removeAttachment(att.id) } }
             }
-
-            controller.failure?.let { failure ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(c.surfaceCard)
-                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = c.statusFailed, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "${failure.step.label} failed",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = c.statusFailed,
-                        )
-                        Text(
-                            failure.message + if (failure.draft.createdThreadId != null) " · Retry continues the same thread." else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.textSecondary,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+            if (controller.restoredDraft && controller.failure == null) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (controller.createdThreadId != null) "This one was started before; it goes on from there." else "Your draft from before.", Modifier.weight(1f),
+                    style = ZloTheme.type.bodySmall, color = c.textSecondary)
+                TextButton(controller::discardDraft, enabled = idle) { Text("Discard") }
             }
+            val failed = controller.failure?.let { "${it.step.label} failed. ${it.message}" + if (it.draft.createdThreadId != null) " Trying again continues the same thread." else "" }
+            (failed ?: controller.novaError ?: controller.attachmentError)?.let { ZloNotice(it, Modifier.padding(vertical = Space.sm), error = true) }
         }
-        controller.currentStep?.let {
-            Text(it.label + "…", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = Space.sm, end = Space.md, top = Space.xs, bottom = Space.sm), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
+            var attach by remember { mutableStateOf(false) }
             Box {
-                IconButton(onClick = { attach = true }, enabled = !controller.launching) {
-                    Icon(Icons.Rounded.AttachFile, "Add attachment", tint = c.textSecondary)
-                }
-                DropdownMenu(expanded = attach, onDismissRequest = { attach = false }, containerColor = c.surfaceElevated) {
-                    DropdownMenuItem(text = { Text("Attach image") }, leadingIcon = { Icon(Icons.Rounded.Image, null) },
-                        onClick = { attach = false; pickImage.launch("image/*") })
-                    DropdownMenuItem(text = { Text("Attach file") }, leadingIcon = { Icon(Icons.Rounded.Description, null) },
-                        onClick = { attach = false; pickFile.launch("*/*") })
+                IconButton({ attach = true }, enabled = idle) { Icon(Glyph.Attach, "Add attachment", tint = c.textSecondary) }
+                DropdownMenu(attach, { attach = false }) {
+                    DropdownMenuItem({ Text("Image") }, { attach = false; pickImage.launch("image/*") }, { Icon(Glyph.Image, null) })
+                    DropdownMenuItem({ Text("File") }, { attach = false; pickFile.launch("*/*") }, { Icon(Glyph.File, null) })
                 }
             }
-            val current = controller.selection
-            Box(Modifier.weight(1f)) {
-                ModelPill(current.provider, current.model, current.effort, onPickModel,
-                    enabled = !controller.launching)
-            }
-            if (controller.failure != null) {
-                TextButton(onClick = onLaunch, enabled = controller.canLaunch) { Text("Retry") }
-            } else {
-                FilledIconButton(onClick = onLaunch, enabled = controller.canLaunch, modifier = Modifier.size(48.dp),
-                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.textPrimary,
-                        contentColor = c.surfaceCanvas)) {
-                    if (controller.launching) CircularProgressIndicator(Modifier.size(18.dp), color = c.textSecondary, strokeWidth = 2.dp)
-                    else Icon(Icons.Rounded.ArrowUpward, "Send")
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                if (!controller.toNova) {
+                    val current = controller.selection
+                    ModelPill(current.provider, current.model, current.effort, onPickModel, enabled = idle)
+                    Option("Goal", controller.goalEnabled, idle) { controller.goalEnabled = it }
+                    if (controller.supportsWorktrees) Option("Worktree", controller.useWorktree, idle) { controller.useWorktree = it }
                 }
+            }
+            val step = controller.currentStep
+            if (step != null) Text(step.label, style = ZloTheme.type.labelMedium, color = c.textSecondary, maxLines = 1)
+            FilledIconButton(onLaunch, enabled = controller.canLaunch) {
+                if (controller.launching) CircularProgressIndicator(Modifier.size(18.dp)) else Icon(Glyph.Up, if (controller.failure != null || controller.novaError != null) "Try again" else "Send")
             }
         }
     }
 }
 
+/** Whom it is for: Nova, or one of the profiles used last. */
 @Composable
-private fun quietFieldColors() = TextFieldDefaults.colors(
-    focusedContainerColor = ZloTheme.colors.surfaceCard,
-    unfocusedContainerColor = ZloTheme.colors.surfaceCard,
-    focusedIndicatorColor = Color.Transparent,
-    unfocusedIndicatorColor = Color.Transparent,
-    disabledIndicatorColor = Color.Transparent,
-)
+private fun Targets(controller: NewThreadController, mission: MissionViewModel, onMore: () -> Unit) {
+    val c = ZloTheme.colors
+    val open = !controller.profileLocked && !controller.launching
+    // Their order holds while the sheet is open, so that a press never moves them.
+    val recent = remember { controller.recentProfiles() }
+    val shown = if (controller.profileId in recent) recent else listOf(controller.profileId) + recent
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = Space.lg), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        if (controller.hasNova && !controller.profileLocked) Target("Nova", controller.toNova, open, controller::chooseNova) {
+            Icon(Glyph.Nova, null, Modifier.size(16.dp), tint = if (controller.toNova) c.surfaceCanvas else c.textPrimary)
+        }
+        shown.forEach { id ->
+            if (controller.profileLocked && id != controller.profileId) return@forEach
+            val name = controller.profileName(id)
+            Target(name, !controller.toNova && id == controller.profileId, open, { controller.selectProfile(id) }) { ProfileMonogram(name, size = 20.dp) }
+        }
+        if (open) TextButton(onMore) { Text("More", color = c.textSecondary) }
+    }
+}
 
 @Composable
-private fun DraftOption(label: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.heightIn(min = 48.dp).toggleable(checked, enabled, Role.Checkbox, change),
-        verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, onCheckedChange = null, enabled = enabled)
-        Text(label, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.labelLarge,
-            color = ZloTheme.colors.textSecondary)
+private fun Target(name: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit, mark: @Composable () -> Unit) {
+    val c = ZloTheme.colors
+    Box(Modifier.heightIn(min = 48.dp).selectable(selected, null, null, enabled, Role.RadioButton, onClick), Alignment.Center) {
+        Row(
+            Modifier.height(34.dp).clip(CircleShape).background(if (selected) c.textPrimary else Transparent).border(ZloTheme.stroke, if (selected) c.textPrimary else c.borderStrong, CircleShape)
+                .padding(start = 7.dp, end = Space.md),
+            Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
+        ) {
+            // A selected profile keeps its colours: the plate under them stays dark.
+            if (selected && name != "Nova") Box(Modifier.background(c.surfaceCanvas, RoundedCornerShape(28))) { mark() } else mark()
+            Text(name, Modifier.widthIn(max = 180.dp), style = ZloTheme.type.labelLarge, color = if (selected) c.surfaceCanvas else c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun Option(label: String, on: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+    val c = ZloTheme.colors
+    Box(Modifier.heightIn(min = 48.dp).toggleable(on, null, null, enabled, Role.Checkbox, change), Alignment.Center) {
+        Text(label, Modifier.clip(CircleShape).background(if (on) c.textPrimary else c.surfaceElevated).padding(horizontal = Space.md, vertical = 7.dp),
+            style = ZloTheme.type.labelLarge, color = if (on) c.surfaceCanvas else c.textSecondary)
     }
 }
 
 @Composable
 private fun AttachmentChip(att: PendingAttachment, onRemove: () -> Unit) {
     val c = ZloTheme.colors
-    Box {
-        if (att.isImage) {
-            AsyncImage(
-                model = att.uri,
-                contentDescription = att.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .border(0.5.dp, c.hairline, RoundedCornerShape(10.dp)),
-            )
-        } else {
-            Row(
-                Modifier
-                    .height(64.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(c.surfaceElevated)
-                    .border(0.5.dp, c.hairline, RoundedCornerShape(10.dp))
-                    .padding(start = 10.dp, end = 26.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Description, contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(6.dp))
-                Column {
-                    Text(
-                        att.name,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = c.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 140.dp),
-                    )
-                    Text(
-                        NewThreadController.formatBytes(att.sizeBytes),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.textSecondary,
-                    )
-                }
-            }
+    val shape = RoundedCornerShape(Radius.field)
+    Row(Modifier.height(48.dp).clip(shape).background(c.surfaceElevated).padding(start = if (att.isImage) 0.dp else Space.md), Arrangement.spacedBy(Space.sm), Alignment.CenterVertically) {
+        if (att.isImage) Thumbnail(att.uri.toString(), null, Modifier.size(48.dp)) else Icon(Glyph.File, null, Modifier.size(18.dp), tint = c.textSecondary)
+        Column(Modifier.widthIn(max = 150.dp)) {
+            Text(att.name, style = ZloTheme.type.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(NewThreadController.formatBytes(att.sizeBytes), style = ZloTheme.type.labelSmall, color = c.textSecondary)
         }
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .size(48.dp)
-                .clickable(onClick = onRemove)
-                .padding(start = 22.dp, top = 2.dp, bottom = 22.dp, end = 2.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color.Black.copy(alpha = 0.7f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.Close, contentDescription = "Remove ${att.name}", tint = Color.White, modifier = Modifier.size(13.dp))
-        }
+        IconButton(onRemove) { Icon(Glyph.Close, "Remove ${att.name}", Modifier.size(15.dp), tint = c.textSecondary) }
     }
 }
 
 @Composable
-private fun ProfilePicker(
-    controller: NewThreadController,
-    onPicked: (String) -> Unit,
-    onBack: () -> Unit,
-) {
+private fun ProfilePicker(controller: NewThreadController, onPicked: (String) -> Unit, onBack: () -> Unit) {
     val c = ZloTheme.colors
     var query by remember { mutableStateOf("") }
-    val infos = controller.profileInfos
-    val sections by produceState(initialValue = emptyList<ProfileSectionModel>(), infos) {
+    val sections by produceState(emptyList<ProfileSectionModel>(), controller.profileInfos) {
         value = withContext(Dispatchers.Default) { controller.buildProfileSections() }
     }
-    val q = query.trim().lowercase()
-    val filtered = remember(sections, q) {
-        if (q.isEmpty()) {
-            sections
-        } else {
-            sections.mapNotNull { s ->
-                val ps = s.profiles.filter {
-                    it.displayName.lowercase().contains(q) || it.profileId.lowercase().contains(q) ||
-                        (it.folder?.lowercase()?.contains(q) == true)
-                }
-                if (ps.isEmpty()) null else s.copy(profiles = ps)
-            }
+    val words = query.trim()
+    val found = remember(sections, words) {
+        if (words.isEmpty()) sections else sections.mapNotNull { s ->
+            s.profiles.filter { it.displayName.contains(words, true) || it.profileId.contains(words, true) || it.folder?.contains(words, true) == true }
+                .takeIf { it.isNotEmpty() }?.let { s.copy(profiles = it) }
         }
     }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-
-    Column(Modifier.padding(horizontal = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = c.textPrimary)
-            }
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Search profiles") },
-                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = c.textSecondary) },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = quietFieldColors(),
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp)
-                    .focusRequester(focus),
-            )
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(end = Space.gutter), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onBack) { Icon(Glyph.Back, "Back") }
+            ZloTextField(query, { query = it }, "Search profiles", leading = { Icon(Glyph.Search, null, Modifier.size(18.dp)) })
         }
-        LazyColumn(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 420.dp)
-                .padding(top = 6.dp, bottom = 12.dp),
-        ) {
-            filtered.forEach { section ->
-                item(key = "h:${section.title}") {
-                    Text(
-                        section.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = c.textSecondary,
-                        modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp),
-                    )
-                }
-                items(section.profiles, key = { "p:${it.profileId}" }) { p ->
-                    val selected = p.profileId == controller.profileId
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)
-                            .clickable { onPicked(p.profileId) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ProfileMonogram(p.displayName, size = 30.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(p.displayName, style = MaterialTheme.typography.titleSmall, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            p.shortFolder?.let {
-                                Text(it, style = MaterialTheme.typography.labelSmall, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        if (selected) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.primary)
-                    }
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(bottom = Space.md)) {
+            found.forEach { section ->
+                item("h:${section.title}") { SectionHeader(section.title) }
+                items(section.profiles, { "p:${it.profileId}" }) { p ->
+                    ZloListRow(p.displayName, subtitle = p.shortFolder, onClick = { onPicked(p.profileId) }, leading = { ProfileMonogram(p.displayName, size = 30.dp) },
+                        trailing = { if (p.profileId == controller.profileId) Icon(Glyph.Check, "Selected") })
                 }
             }
-            if (filtered.isEmpty()) {
-                item(key = "none") {
-                    Text(
-                        "No profiles match “$query”",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = c.textSecondary,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-            }
+            if (found.isEmpty()) item("none") { Text("No profile matches “$words”", Modifier.padding(Space.gutter), style = ZloTheme.type.bodyMedium, color = c.textSecondary) }
         }
     }
 }

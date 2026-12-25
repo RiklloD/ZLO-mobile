@@ -1,6 +1,5 @@
 package com.zlo.mobile.core.net
 
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.zlo.mobile.core.model.AttentionKind
 import com.zlo.mobile.core.model.AttentionReply
 import com.zlo.mobile.core.model.GardenPlace
@@ -46,7 +45,7 @@ class MissionSyncTest {
     private lateinit var server: MockWebServer
     private lateinit var dir: File
     private lateinit var scope: CoroutineScope
-    private lateinit var store: DataStoreConnectionStore
+    private lateinit var store: SavedConnectionStore
     private lateinit var cache: LocalInboxCache
     private lateinit var api: ZloApiClient
     private lateinit var http: okhttp3.OkHttpClient
@@ -111,8 +110,8 @@ class MissionSyncTest {
         server.start()
         dir = Files.createTempDirectory("zlo-mission-sync").toFile()
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        val prefs = PreferenceDataStoreFactory.create(scope = scope) { File(dir, "test.preferences_pb") }
-        store = DataStoreConnectionStore(prefs, SecureTokenStore(prefs, FakeCipher()), null)
+        val prefs = PrefsFile(File(dir, "test.preferences_pb"))
+        store = SavedConnectionStore(prefs, SecureTokenStore(prefs, FakeCipher()))
         val origin = server.url("/").toString().trimEnd('/')
         runBlocking {
             store.saveEnvironment(SavedEnvironment(envId, "Studio", listOf(SavedRoute(RouteKind.LOCAL_DEV, origin))), "icd_secret")
@@ -123,7 +122,7 @@ class MissionSyncTest {
         repo = repository()
     }
 
-    private fun repository() = RealZloRepository(api, ZloSseClient(http), store, ActiveConnection(store, api), cache, scope)
+    private fun repository() = RealZloRepository(api, ZloSseClient(http), store, ActiveConnection(store, api), cache, scope = scope)
 
     @After
     fun tearDown() {

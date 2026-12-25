@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.connect
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,23 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +35,6 @@ import com.zlo.mobile.core.ui.components.ZloTextButton
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HostSwitcherSheetImpl(
     container: AppContainer,
@@ -63,16 +46,16 @@ internal fun HostSwitcherSheetImpl(
     val activeId by container.connectionStore.activeEnvironmentId.collectAsStateWithLifecycle()
     ZloSheet(onDismiss) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-            Text("Switch computer", style = MaterialTheme.typography.titleLarge)
+            Text("Switch computer", style = ZloTheme.type.titleLarge)
             Spacer(Modifier.height(12.dp))
             HostList(container, onSelected = onDismiss)
             HorizontalDivider(color = ZloTheme.colors.hairline)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 ZloTextButton("Pair a computer", onAddHost)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onScanQr) { Icon(Icons.Rounded.QrCodeScanner, "Scan QR code") }
+                IconButton(onClick = onScanQr) { Icon(Glyph.Scan, "Scan QR code") }
                 IconButton(onClick = onManageDevices, enabled = activeId != null) {
-                    Icon(Icons.Rounded.Devices, "Paired devices")
+                    Icon(Glyph.Devices, "Paired devices")
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -129,7 +112,7 @@ internal fun HostList(
             if (isActive && onSelected == null && (status is ConnectionStatus.Error || status is ConnectionStatus.AuthError)) {
                 Text(if (status is ConnectionStatus.AuthError) "Scan a new QR code below to restore access."
                     else "Check that ZLO is running and Tailscale is connected on both devices.",
-                    style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                    style = ZloTheme.type.bodyMedium, color = colors.textSecondary)
             }
         }
     }
@@ -142,7 +125,7 @@ internal fun HostList(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "Enter the new Tailscale address or port for ${env.label} (e.g. https://mac.tailnet.ts.net:8443).",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = ZloTheme.type.bodySmall,
                         color = colors.textSecondary,
                     )
                     OutlinedTextField(
@@ -154,7 +137,7 @@ internal fun HostList(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     routeError?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = colors.statusFailed)
+                        Text(it, style = ZloTheme.type.bodySmall, color = colors.statusFailed)
                     }
                 }
             },
@@ -232,27 +215,27 @@ private fun HostRow(
         Row(Modifier.weight(1f).clickable(enabled = !manage || !isActive, onClick = onSelect)
             .padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(Icons.Rounded.Computer, null, tint = colors.textSecondary)
+            Icon(Glyph.Computer, null, tint = colors.textSecondary)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(env.label, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium)
-                    if (isActive) Icon(Icons.Rounded.Check, "Selected", Modifier.size(16.dp))
+                        style = ZloTheme.type.titleMedium)
+                    if (isActive) Icon(Glyph.Check, "Selected", Modifier.size(16.dp))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusDot(statusColorFor(status, isActive, colors), size = 7.dp)
                     Text(if (isActive) statusLabelFor(status) else "Paired", color = colors.textSecondary,
-                        style = MaterialTheme.typography.bodySmall)
+                        style = ZloTheme.type.bodySmall)
                 }
                 Text(url.removePrefix("https://").removePrefix("http://"), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+                    overflow = TextOverflow.Ellipsis, style = ZloTheme.type.labelSmall, color = colors.textSecondary)
             }
         }
         if (manage) Box {
             IconButton(onClick = { menu = true }) {
-                Icon(Icons.Rounded.MoreHoriz, "Manage ${env.label}", tint = colors.textSecondary)
+                Icon(Glyph.More, "Manage ${env.label}", tint = colors.textSecondary)
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = colors.surfaceElevated) {
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Change address or port") }, onClick = { menu = false; onEditRoute() })
                 DropdownMenuItem(text = { Text("Remove computer", color = colors.danger) }, onClick = { menu = false; onRemove() })
             }

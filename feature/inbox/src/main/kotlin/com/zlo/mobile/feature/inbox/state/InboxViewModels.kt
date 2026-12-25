@@ -20,6 +20,15 @@ import com.zlo.mobile.feature.inbox.domain.ProfileSegment
 import com.zlo.mobile.feature.inbox.domain.SearchMerge
 import com.zlo.mobile.feature.inbox.domain.SearchResultItem
 import com.zlo.mobile.feature.inbox.domain.Shelf
+import com.zlo.mobile.feature.inbox.mission.Ask
+import com.zlo.mobile.feature.inbox.mission.HistoryLoader
+import com.zlo.mobile.feature.inbox.mission.Home
+import com.zlo.mobile.feature.inbox.mission.HomeRow
+import com.zlo.mobile.feature.inbox.mission.MissionViewModel
+import com.zlo.mobile.core.model.MissionLedgerRow
+import java.time.LocalDate
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -44,7 +53,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Shared by every inbox screen: optimistic actions + lookup of the latest row by id. */
+/** What every list of threads needs: actions that show at once, and the latest row by its id. */
 abstract class InboxBaseViewModel(protected val container: AppContainer) : ViewModel() {
     protected val repository = container.repository
     val reasons = ReasonPreviewLoader(repository)
@@ -128,8 +137,10 @@ abstract class InboxBaseViewModel(protected val container: AppContainer) : ViewM
     }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class InboxHomeViewModel(container: AppContainer) : InboxBaseViewModel(container) {
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+/** The four shelves. Its changes go through [mission], the one for the whole app, so that a row settled on one screen is gone from every other. */
+class InboxHomeViewModel(container: AppContainer, private val mission: MissionViewModel) : ViewModel() {
+    private val repository = container.repository
 
     private val _profileFilter = MutableStateFlow<String?>(null)
     val profileFilter: StateFlow<String?> = _profileFilter.asStateFlow()
@@ -137,102 +148,146 @@ class InboxHomeViewModel(container: AppContainer) : InboxBaseViewModel(container
     private val _shelf = MutableStateFlow(Shelf.INBOX)
     val shelf: StateFlow<Shelf> = _shelf.asStateFlow()
 
-    /** The Working shelf on the Inbox list is folded until asked for, as on the desktop. */
-    private val _workingOpen = MutableStateFlow(false)
-    val workingOpen: StateFlow<Boolean> = _workingOpen.asStateFlow()
-
     private val _expanded = MutableStateFlow<Set<String>>(emptySet())
     val expanded: StateFlow<Set<String>> = _expanded.asStateFlow()
 
-    /** Organized off the main thread; recomputed only when an input actually changes. */
+    /** Put in order off the main thread, and only when something it is made of changes. */
     val shelves: StateFlow<InboxShelves?> = combine(
         repository.inboxState,
         repository.pendingAgentRequests,
         _profileFilter,
-        actions.patches,
+        mission.actions.patches,
     ) { inbox, requests, filter, patches ->
         InboxOrganizer.organize(inbox, requests, filter, patches)
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /** "Working for 14 min" goes on by itself. */
+    private val minute = flow {
+        while (true) {
+            emit(System.currentTimeMillis())
+            delay(60_000)
+        }
+    }
+
+    val home: StateFlow<Home?> = combine(shelves, mission.ui, minute) { s, ui, _ ->
+        s?.let { Home.arrange(it, ui.map, ui.fresh, System.currentTimeMillis()) }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     val cachedInboxLoaded: StateFlow<Boolean> = repository.cachedInboxLoaded
+
+    // ---- settled: the phone has every row, the computer says what came of each
+
+    private val ledger = HistoryLoader(repository)
+    private val reading = Channel<Unit>(Channel.CONFLATED)
+    private var wanted = 0
+
+    val settled: StateFlow<List<Pair<LocalDate, List<Pair<InboxThreadNode, MissionLedgerRow?>>>>> =
+        combine(shelves, ledger.state) { s, told -> Home.settled(s?.settled.orEmpty(), told.rows.associateBy { it.threadId }) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    init {
+        viewModelScope.launch {
+            for (unused in reading) {
+                while (ledger.state.value.let { it.rows.size < wanted && it.cursor != null && it.error == null }) ledger.more(_profileFilter.value, "")
+            }
+        }
+        // What will be opened next is read while the person is still looking at the list.
+        viewModelScope.launch {
+            home.filterNotNull().map { h ->
+                (h.asks.mapNotNull { (it as? Ask.Decision)?.item?.let { a -> a.threadId to a.raisedAt } } + (h.news + h.working).map { it.threadId to it.row.lastActivityAt }).take(WARM)
+            }.distinctUntilChanged().debounce(700).collectLatest { next ->
+                next.forEach { (id, at) -> repository.warmTimeline(id, at) }
+            }
+        }
+    }
+
+    suspend fun readSettled() {
+        val on = repository.missionState.value.takeIf { it.map != null }?.environmentId ?: return
+        ledger.first(on, _profileFilter.value, "")
+    }
+
+    fun readSettledTo(count: Int) {
+        if (count <= wanted) return
+        wanted = count
+        reading.trySend(Unit)
+    }
 
     fun setProfileFilter(profileId: String?) {
         _profileFilter.value = profileId
+        if (_shelf.value == Shelf.SETTLED) viewModelScope.launch { readSettled() }
     }
 
     fun setShelf(shelf: Shelf) {
         _shelf.value = shelf
     }
 
-    fun toggleWorking() {
-        _workingOpen.update { !it }
-    }
-
     fun toggleExpanded(threadId: String) {
         _expanded.update { if (threadId in it) it - threadId else it + threadId }
     }
+
+    private companion object {
+        const val WARM = 6
+    }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
-class ProfilesViewModel(container: AppContainer) : InboxBaseViewModel(container) {
+class ProfilesViewModel(container: AppContainer, private val mission: MissionViewModel) : ViewModel() {
+    private val repository = container.repository
     private val infos = MutableStateFlow<List<ProfileInfo>>(emptyList())
-    val icons = ProfileIconLoader(viewModelScope, repository)
-
     val sections: StateFlow<List<ProfileSectionModel>?> = combine(
         repository.inboxState,
         infos,
-        actions.patches,
+        mission.actions.patches,
     ) { inbox, infoList, patches -> ProfileDirectory.build(inbox, infoList, patches) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    fun requestIcons(list: List<ProfileSectionModel>) {
-        list.forEach { s -> s.profiles.forEach { icons.request(it.profileId, it.iconRevision) } }
-    }
-
-    override suspend fun refreshNow() {
-        coroutineScope {
-            val inbox = async { repository.refreshInbox() }
-            val profiles = async { repository.listProfiles() }
-            val failed = inbox.await().isFailure
-            refreshFailed.value = profiles.await().onSuccess { infos.value = it.profiles }.isFailure || failed
-        }
+    init {
+        viewModelScope.launch { repository.listProfiles().onSuccess { infos.value = it.profiles } }
     }
 }
 
 data class ProfileDetailState(
     val profile: ProfileCardModel?,
-    val nodes: List<InboxThreadNode>,
+    val rows: List<HomeRow>,
     val counts: Map<ProfileSegment, Int>,
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class ProfileDetailViewModel(
     container: AppContainer,
+    private val mission: MissionViewModel,
     val profileId: String,
-) : InboxBaseViewModel(container) {
+) : ViewModel() {
+    private val repository = container.repository
     private val infos = MutableStateFlow<List<ProfileInfo>>(emptyList())
     private val _segment = MutableStateFlow(ProfileSegment.ACTIVE)
     val segment: StateFlow<ProfileSegment> = _segment.asStateFlow()
 
-    private val expansionOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    val expanded = expansionOverrides.asStateFlow()
+    private val _expanded = MutableStateFlow<Set<String>>(emptySet())
+    val expanded: StateFlow<Set<String>> = _expanded.asStateFlow()
 
     val state: StateFlow<ProfileDetailState?> = combine(
         repository.inboxState,
         infos,
         _segment,
-        actions.patches,
-    ) { inbox, infoList, seg, patches ->
+        mission.actions.patches,
+        mission.ui,
+    ) { inbox, infoList, seg, patches, ui ->
         val card = ProfileDirectory.build(inbox, infoList, patches)
             .asSequence()
             .flatMap { it.profiles }
             .firstOrNull { it.profileId == profileId }
+        val projects = Home.projects(ui.map)
+        val now = System.currentTimeMillis()
         ProfileDetailState(
             profile = card,
-            nodes = InboxOrganizer.organizeProfile(inbox.rows, profileId, seg, patches),
+            rows = InboxOrganizer.organizeProfile(inbox.rows, profileId, seg, patches).map {
+                Home.row(it, projects[it.threadId], ui.map?.attention.orEmpty(), null, ui.map != null, now)
+            },
             counts = InboxOrganizer.profileSegmentCounts(inbox.rows, profileId, patches),
         )
     }
@@ -243,18 +298,10 @@ class ProfileDetailViewModel(
         _segment.value = segment
     }
 
-    fun toggleExpanded(threadId: String) {
-        val waiting = state.value?.nodes?.firstOrNull { it.threadId == threadId }?.needsInputChildCount ?: 0
-        expansionOverrides.update { it + (threadId to !(it[threadId] ?: (waiting > 0))) }
-    }
+    fun toggleExpanded(threadId: String) = _expanded.update { if (threadId in it) it - threadId else it + threadId }
 
-    override suspend fun refreshNow() {
-        coroutineScope {
-            val inbox = async { repository.refreshInbox() }
-            val profiles = async { repository.listProfiles() }
-            val failed = inbox.await().isFailure
-            refreshFailed.value = profiles.await().onSuccess { infos.value = it.profiles }.isFailure || failed
-        }
+    init {
+        viewModelScope.launch { repository.listProfiles().onSuccess { infos.value = it.profiles } }
     }
 }
 
@@ -266,7 +313,8 @@ data class SearchUiState(
 )
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-class SearchViewModel(container: AppContainer) : InboxBaseViewModel(container) {
+class SearchViewModel(container: AppContainer, mission: MissionViewModel) : ViewModel() {
+    private val repository = container.repository
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
@@ -301,7 +349,7 @@ class SearchViewModel(container: AppContainer) : InboxBaseViewModel(container) {
     val state: StateFlow<SearchUiState> = combine(
         repository.inboxState,
         combine(_query, _filter, _profileFilter) { q, f, p -> LocalInput(q, f, p) },
-        actions.patches,
+        mission.actions.patches,
         remoteHits,
         combine(remoteLoading, remoteError) { l, e -> l to e },
     ) { inbox, input, patches, remote, status ->

@@ -29,13 +29,12 @@ android {
 dependencies {
     api(project(":core:model"))
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.datastore.preferences)
-    implementation(libs.androidx.lifecycle.process)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
-    implementation(libs.okhttp.sse)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    // What 0.8 and before wrote the preferences with: the file has to read the same both ways.
+    testImplementation(libs.androidx.datastore.preferences)
 }

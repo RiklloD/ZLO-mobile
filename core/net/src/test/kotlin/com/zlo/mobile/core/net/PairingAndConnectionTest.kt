@@ -1,6 +1,5 @@
 package com.zlo.mobile.core.net
 
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.zlo.mobile.core.model.ConnectionStatus
 import com.zlo.mobile.core.model.InboxListResponse
 import com.zlo.mobile.core.model.PairClient
@@ -42,7 +41,7 @@ class PairingAndConnectionTest {
     private lateinit var server: MockWebServer
     private lateinit var dir: File
     private lateinit var dsScope: CoroutineScope
-    private lateinit var store: DataStoreConnectionStore
+    private lateinit var store: SavedConnectionStore
     private lateinit var api: ZloApiClient
     private lateinit var active: ActiveConnection
     private lateinit var pairing: RealPairingService
@@ -52,8 +51,8 @@ class PairingAndConnectionTest {
         server = MockWebServer().apply { start() }
         dir = Files.createTempDirectory("zlo-net-test").toFile()
         dsScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-        val prefs = PreferenceDataStoreFactory.create(scope = dsScope) { File(dir, "test.preferences_pb") }
-        store = DataStoreConnectionStore(prefs, SecureTokenStore(prefs, FakeCipher()), null)
+        val prefs = PrefsFile(File(dir, "test.preferences_pb"))
+        store = SavedConnectionStore(prefs, SecureTokenStore(prefs, FakeCipher()))
         api = ZloApiClient(ZloHttp.baseClient(store::confirmedInsecureHosts))
         active = ActiveConnection(store, api)
         pairing = RealPairingService(api, store, active)

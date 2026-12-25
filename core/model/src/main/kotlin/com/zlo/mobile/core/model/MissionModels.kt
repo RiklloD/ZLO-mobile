@@ -552,7 +552,7 @@ fun AttentionItem.replyInWords(words: String): AttentionReply? {
     return AttentionReply.Answer(threadId, runId!!, sourceRef, questionFieldId!!, said, asChoice = choices.isNotEmpty())
 }
 
-/** Whether the desk can settle this question; a form of several questions needs the computer. */
+/** Whether the phone can settle this question; a form of several questions needs the computer. */
 val AttentionItem.isAnswerable: Boolean
     get() = takesWords || choices.any { replyFor(it.id) != null }
 

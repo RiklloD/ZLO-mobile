@@ -1,10 +1,5 @@
 package com.zlo.mobile.core.net
 
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
 import com.zlo.mobile.core.model.DraftStore
 import com.zlo.mobile.core.model.InboxListResponse
 import com.zlo.mobile.core.model.MonitorPreferences
@@ -28,24 +23,23 @@ import java.io.File
 
 /** The new-thread draft saga's local copy, saved before any network call. */
 class LocalDraftStore(
-    private val dataStore: DataStore<Preferences>,
-    initial: Preferences?,
+    private val prefs: PrefsFile,
 ) : DraftStore {
-    private val _pendingDraft = MutableStateFlow(initial?.get(DRAFT_KEY)?.let(::decode))
+    private val _pendingDraft = MutableStateFlow(prefs.string(DRAFT_KEY)?.let(::decode))
     override val pendingDraft: StateFlow<NewThreadDraft?> = _pendingDraft.asStateFlow()
 
     override suspend fun saveDraft(draft: NewThreadDraft) {
         _pendingDraft.value = draft
-        dataStore.edit { it[DRAFT_KEY] = encode(draft).toString() }
+        prefs.edit { it[DRAFT_KEY] = encode(draft).toString() }
     }
 
     override suspend fun clearDraft() {
         _pendingDraft.value = null
-        dataStore.edit { it.remove(DRAFT_KEY) }
+        prefs.edit { it.remove(DRAFT_KEY) }
     }
 
     companion object {
-        private val DRAFT_KEY = stringPreferencesKey("new_thread_draft_v1")
+        private val DRAFT_KEY = "new_thread_draft_v1"
 
         internal fun encode(d: NewThreadDraft): JsonObject = buildJsonObject {
             put("profileId", d.profileId)

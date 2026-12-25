@@ -2,11 +2,14 @@ package com.zlo.mobile.feature.thread
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zlo.mobile.core.model.AppContainer
+import com.zlo.mobile.core.model.AttentionItem
 import com.zlo.mobile.core.model.AttentionKind
+import com.zlo.mobile.core.model.AttentionReply
 import com.zlo.mobile.core.model.ThreadMoves
 import com.zlo.mobile.core.model.isAnswerable
 import com.zlo.mobile.feature.thread.ui.MovedNotice
@@ -21,8 +24,8 @@ fun ThreadScreen(
     onOpenInspector: (String) -> Unit,
     /** Opens a thread on another saved computer: `(environmentId, threadId)`. */
     onOpenOnComputer: (String, String) -> Unit = { _, _ -> },
-    /** Leads to the Desk, where a plain question can be answered. */
-    onOpenDesk: (() -> Unit)? = null,
+    /** Answers a question of Mission Control's that this conversation waits on. */
+    onAnswer: ((AttentionItem, AttentionReply) -> Unit)? = null,
     /** What it is called whatever its thread says: Nova's conversation is Nova. */
     name: String? = null,
 ) {
@@ -51,12 +54,24 @@ fun ThreadScreen(
         )
     }
     val mission by container.repository.missionState.collectAsStateWithLifecycle()
-    val onDesk = mission.map?.attention.orEmpty().any { it.threadId == threadId && it.kind == AttentionKind.QUESTION && it.isAnswerable }
+    val question = mission.map?.attention.orEmpty().firstOrNull { it.threadId == threadId && it.kind == AttentionKind.QUESTION && it.isAnswerable }
+    val project = remember(mission.map, threadId) {
+        mission.map?.profiles?.firstNotNullOfOrNull { p -> (p.projects + p.parkedProjects).firstOrNull { it.leadThreadId == threadId } }
+    }
     ThreadScreenContent(
         vm = vm,
-        state = if (name == null) state else state.copy(data = state.data.copy(title = name)),
+        state = state.copy(data = state.data.copy(
+            // The list the person came from has named it; the timeline often has no name yet.
+            title = name ?: state.inboxRow?.title?.takeIf { it.isNotBlank() } ?: state.data.title,
+            goal = state.data.goal?.takeUnless { it.check == null && it.objective.trim() == state.inboxRow?.title?.trim() },
+        )),
         moved = moved,
-        onAnswerOnDesk = onOpenDesk.takeIf { onDesk },
+        question = question.takeIf { onAnswer != null },
+        questionFresh = mission.fresh,
+        onAnswer = { item, reply -> onAnswer?.invoke(item, reply) },
+        plan = project?.plan,
+        doing = project?.liveVerb,
+        next = project?.next.orEmpty(),
         onBack = onBack,
         onOpenThread = onOpenThread,
         onOpenInspector = onOpenInspector,

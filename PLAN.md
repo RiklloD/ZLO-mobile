@@ -1,7 +1,7 @@
 # ZLO Mobile — Android Companion App Plan
 
-> The home described below as "Redesigned Thread Organizing" is what a computer from before Mission Control
-> still shows. Since the garden, the app is laid out as `DESIGN.md` says under "Mission Control on a phone".
+> This is the first plan, kept as it was. How the app is laid out and built now is in `DESIGN.md`:
+> no Material library, three tabs, and Mission Control's projects as rows of the inbox.
 
 ## Overview
 

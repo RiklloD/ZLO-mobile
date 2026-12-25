@@ -971,6 +971,9 @@ class FakeZloRepository(
         }
     }
     override fun stopAllStreams() = Unit
+    override fun resumeStreams() = Unit
+    override suspend fun keptTimeline(threadId: String): TimelinePage? = null
+    override suspend fun warmTimeline(threadId: String, changedAt: Long) = Unit
 
     // Thread move: a second computer and a send that stays in whatever state a scene sets.
     val threadMoveState = MutableStateFlow<ThreadMoveState?>(null)

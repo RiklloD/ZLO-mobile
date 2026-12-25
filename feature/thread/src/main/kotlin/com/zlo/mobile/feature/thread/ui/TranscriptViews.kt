@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.thread.ui
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -24,22 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,7 +85,7 @@ private fun UserBubbleView(item: TranscriptItem.UserBubble, onAttachmentClick: (
                 }
             }
             item.text?.let {
-                Text(it, style = MaterialTheme.typography.bodyLarge, color = colors.textPrimary)
+                Text(it, style = ZloTheme.type.bodyLarge, color = colors.textPrimary)
             }
         }
         val steer = item.steerAnnotation
@@ -108,7 +93,7 @@ private fun UserBubbleView(item: TranscriptItem.UserBubble, onAttachmentClick: (
             Spacer(Modifier.size(4.dp))
             Text(
                 text = if (steer.waitingToBeRead) "Steer · waiting to be read" else "Steer · read",
-                style = MaterialTheme.typography.labelMedium,
+                style = ZloTheme.type.labelMedium,
                 color = if (steer.waitingToBeRead) colors.statusNeedsInput else colors.textSecondary,
             )
         }
@@ -116,7 +101,7 @@ private fun UserBubbleView(item: TranscriptItem.UserBubble, onAttachmentClick: (
             Spacer(Modifier.size(4.dp))
             Text(
                 "Steer delivery not confirmed",
-                style = MaterialTheme.typography.labelMedium,
+                style = ZloTheme.type.labelMedium,
                 color = colors.statusNeedsInput,
             )
         }
@@ -137,15 +122,15 @@ internal fun AttachmentChip(att: AttachmentView, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            if (isImage) Icons.Outlined.Image else Icons.Outlined.AttachFile,
-            contentDescription = null,
+            if (isImage) Glyph.Image else Glyph.Attach,
+            description = null,
             tint = colors.textSecondary,
             modifier = Modifier.size(14.dp),
         )
         Spacer(Modifier.width(6.dp))
         Text(
             att.filename ?: att.mimeType.ifBlank { "attachment" },
-            style = MaterialTheme.typography.labelMedium,
+            style = ZloTheme.type.labelMedium,
             color = colors.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -153,7 +138,7 @@ internal fun AttachmentChip(att: AttachmentView, onClick: () -> Unit) {
         )
         att.sizeBytes?.let {
             Spacer(Modifier.width(6.dp))
-            Text(formatBytes(it), style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+            Text(formatBytes(it), style = ZloTheme.type.labelSmall, color = colors.textSecondary)
         }
     }
 }
@@ -162,7 +147,6 @@ internal fun AttachmentChip(att: AttachmentView, onClick: () -> Unit) {
 internal fun AttachmentInfoDialog(att: AttachmentView, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(if (att.mimeType.startsWith("image/")) Icons.Outlined.Image else Icons.Outlined.AttachFile, null) },
         title = { Text(att.filename ?: "Attachment") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -172,7 +156,7 @@ internal fun AttachmentInfoDialog(att: AttachmentView, onDismiss: () -> Unit) {
                 att.storageKey?.let { InfoRow("Stored as", it) }
                 Text(
                     "Previews of sent files open on the ZLO desktop or web app.",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = ZloTheme.type.bodySmall,
                     color = ZloTheme.colors.textSecondary,
                 )
             }
@@ -184,8 +168,8 @@ internal fun AttachmentInfoDialog(att: AttachmentView, onDismiss: () -> Unit) {
 @Composable
 private fun InfoRow(label: String, value: String) {
     Row {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = ZloTheme.colors.textSecondary, modifier = Modifier.width(76.dp))
-        Text(value, style = MaterialTheme.typography.bodyMedium, color = ZloTheme.colors.textPrimary)
+        Text(label, style = ZloTheme.type.labelLarge, color = ZloTheme.colors.textSecondary, modifier = Modifier.width(76.dp))
+        Text(value, style = ZloTheme.type.bodyMedium, color = ZloTheme.colors.textPrimary)
     }
 }
 
@@ -224,8 +208,8 @@ private fun WorkGroupView(group: TranscriptItem.WorkGroup) {
             } else {
                 val failed = group.toolActivities.any { it.status == ToolStatus.FAILED }
                 Icon(
-                    Icons.Outlined.Build,
-                    contentDescription = null,
+                    Glyph.Tool,
+                    description = null,
                     tint = if (failed) colors.statusFailed else colors.textSecondary,
                     modifier = Modifier.size(13.dp),
                 )
@@ -233,15 +217,15 @@ private fun WorkGroupView(group: TranscriptItem.WorkGroup) {
             Spacer(Modifier.width(8.dp))
             Text(
                 summary,
-                style = MaterialTheme.typography.labelLarge,
+                style = ZloTheme.type.labelLarge,
                 color = colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Icon(
-                if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                contentDescription = if (expanded) "Collapse" else "Expand",
+                if (expanded) Glyph.ChevronUp else Glyph.ChevronDown,
+                description = if (expanded) "Collapse" else "Expand",
                 tint = colors.textSecondary,
                 modifier = Modifier.size(18.dp),
             )
@@ -258,7 +242,7 @@ private fun WorkGroupView(group: TranscriptItem.WorkGroup) {
                 group.commentaryTexts.forEach { text ->
                     Text(
                         text,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = ZloTheme.type.bodyMedium,
                         color = colors.textSecondary,
                     )
                 }
@@ -285,20 +269,20 @@ private fun ToolRow(tool: ToolActivity) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             when (tool.status) {
                 ToolStatus.RUNNING -> Box(Modifier.size(6.dp).clip(CircleShape).background(colors.statusWorking))
-                ToolStatus.DONE -> Icon(Icons.Outlined.CheckCircle, null, tint = colors.statusDone, modifier = Modifier.size(12.dp))
-                ToolStatus.FAILED -> Icon(Icons.Outlined.ErrorOutline, null, tint = colors.statusFailed, modifier = Modifier.size(12.dp))
+                ToolStatus.DONE -> Icon(Glyph.Done, null, tint = colors.statusDone, modifier = Modifier.size(12.dp))
+                ToolStatus.FAILED -> Icon(Glyph.Alert, null, tint = colors.statusFailed, modifier = Modifier.size(12.dp))
             }
             Spacer(Modifier.width(8.dp))
             Text(
                 tool.displayName.replace('_', ' ').replaceFirstChar { it.uppercase() },
-                style = MaterialTheme.typography.labelLarge,
+                style = ZloTheme.type.labelLarge,
                 color = colors.textPrimary,
             )
             if (detail != null) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     detail,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = ZloTheme.type.bodySmall,
                     color = colors.textSecondary,
                     maxLines = if (showOutput) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
@@ -307,13 +291,13 @@ private fun ToolRow(tool: ToolActivity) {
             }
         }
         if (showOutput && tool.summary != null && tool.summary != detail) {
-            Text(tool.summary, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+            Text(tool.summary, style = ZloTheme.type.bodySmall, color = colors.textSecondary)
         }
         if (showOutput && tool.outputPreview != null) {
             Spacer(Modifier.size(4.dp))
             Text(
                 tool.outputPreview.take(1_500),
-                style = MaterialTheme.typography.labelSmall,
+                style = ZloTheme.type.labelSmall,
                 color = colors.textSecondary,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -355,14 +339,14 @@ private fun SubagentCardView(item: TranscriptItem.SubagentCard, onOpenThread: (S
         ProviderMark(task.provider ?: task.runtime, size = 17.dp)
         val name = task.title.substringBefore(": ").ifBlank { "Subagent" }
         Text(name, Modifier.weight(1f),
-            style = MaterialTheme.typography.titleSmall, color = colors.textPrimary,
+            style = ZloTheme.type.titleSmall, color = colors.textPrimary,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(activity ?: task.title.substringAfter(": ", task.status.label), Modifier.weight(1.4f),
             textAlign = TextAlign.End,
-            style = MaterialTheme.typography.bodySmall, color = colors.textSecondary,
+            style = ZloTheme.type.bodySmall, color = colors.textSecondary,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (child != null) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Open subagent thread",
+            Icon(Glyph.Forward, "Open subagent thread",
                 tint = colors.textSecondary, modifier = Modifier.size(16.dp))
         }
     }
@@ -374,9 +358,9 @@ private fun SubagentCardView(item: TranscriptItem.SubagentCard, onOpenThread: (S
 private fun SystemNoticeView(item: TranscriptItem.SystemNotice) {
     val colors = ZloTheme.colors
     val (tint, icon) = when (item.tone) {
-        NoticeTone.NEUTRAL -> colors.textSecondary to Icons.Outlined.Info
-        NoticeTone.WARNING -> colors.statusNeedsInput to Icons.Outlined.WarningAmber
-        NoticeTone.ERROR -> colors.statusFailed to Icons.Outlined.ErrorOutline
+        NoticeTone.NEUTRAL -> colors.textSecondary to Glyph.Info
+        NoticeTone.WARNING -> colors.statusNeedsInput to Glyph.Warning
+        NoticeTone.ERROR -> colors.statusFailed to Glyph.Alert
     }
     Row(
         Modifier
@@ -385,8 +369,8 @@ private fun SystemNoticeView(item: TranscriptItem.SystemNotice) {
         horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+        Icon(icon, description = null, tint = tint, modifier = Modifier.size(13.dp))
         Spacer(Modifier.width(6.dp))
-        Text(item.text, style = MaterialTheme.typography.bodyMedium, color = tint)
+        Text(item.text, style = ZloTheme.type.bodyMedium, color = tint)
     }
 }

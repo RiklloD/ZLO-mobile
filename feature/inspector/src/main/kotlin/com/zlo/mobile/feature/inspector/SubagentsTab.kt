@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.inspector
 
+import com.zlo.mobile.core.ui.kit.*
 import com.zlo.mobile.core.ui.components.shortModelLabel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,24 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.CallSplit
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.SubdirectoryArrowRight
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -255,13 +239,13 @@ private fun QuickActionsRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TextButton(onClick = onFork, enabled = !busy, modifier = Modifier.weight(1f)) {
-                Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Glyph.Split, description = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(6.dp))
                 Text("Fork thread")
             }
             if (canOffload) {
                 TextButton(onClick = onOffload, enabled = !busy, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Glyph.Upload, description = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
                     Text("Send to computer")
                 }
@@ -298,20 +282,13 @@ private fun LineageSection(lineage: ThreadLineageResponse, onOpenThread: (String
 @Composable
 private fun LineageChip(prefix: String, link: LineageLink, onOpenThread: (String) -> Unit) {
     val label = link.title?.takeIf { it.isNotBlank() } ?: link.threadId.take(8)
-    AssistChip(
-        onClick = { if (link.threadId.isNotBlank()) onOpenThread(link.threadId) },
-        label = {
-            Text(
-                "$prefix · $label",
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        leadingIcon = {
-            Icon(Icons.Filled.SubdirectoryArrowRight, contentDescription = null, modifier = Modifier.size(16.dp))
-        },
-        colors = AssistChipDefaults.assistChipColors(labelColor = ZloTheme.colors.textPrimary),
-    )
+    Row(
+        Modifier.heightIn(min = 48.dp).clickable(link.threadId.isNotBlank()) { onOpenThread(link.threadId) },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(Glyph.Nest, null, Modifier.size(16.dp), tint = ZloTheme.colors.textSecondary)
+        Text("$prefix · $label", style = ZloTheme.type.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 /** Keep descendants with their parent. Partial snapshots can contain orphans or cycles. */
@@ -350,31 +327,31 @@ private fun TaskRow(task: TaskView, depth: Int, onOpenThread: (String) -> Unit, 
     Row(Modifier.fillMaxWidth().padding(start = (depth.coerceAtMost(3) * 16).dp)
         .clickable(enabled = child != null, onClickLabel = "Open thread") { child?.let(onOpenThread) }
         .padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (depth > 0) Icon(Icons.Filled.SubdirectoryArrowRight, "Nested subagent", Modifier.size(16.dp), tint = colors.textSecondary)
+        if (depth > 0) Icon(Glyph.Nest, "Nested subagent", Modifier.size(16.dp), tint = colors.textSecondary)
         ProviderMark(task.provider ?: task.runtime, Modifier.padding(top = 2.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(task.title.ifBlank { task.role ?: "Subagent task" }, style = MaterialTheme.typography.titleMedium,
+            Text(task.title.ifBlank { task.role ?: "Subagent task" }, style = ZloTheme.type.titleMedium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(6.dp).background(statusColor, CircleShape))
                 val label = if (task.cancelRequested && task.status.isLive) "Cancelling…" else task.status.label
                 Text(listOfNotNull(label, task.model?.takeIf(String::isNotBlank)?.let(::shortModelLabel), duration).joinToString(" · "),
-                    color = colors.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    color = colors.textSecondary, style = ZloTheme.type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             val progress = task.progress
             val detail = if (task.status.isLive) progress?.latestOutput?.takeIf(String::isNotBlank) ?: progress?.lastTool
                 else task.error ?: task.summary
-            if (!detail.isNullOrBlank()) Text(detail.trim(), style = MaterialTheme.typography.bodyMedium,
+            if (!detail.isNullOrBlank()) Text(detail.trim(), style = ZloTheme.type.bodyMedium,
                 color = if (task.error != null) colors.danger else colors.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (task.status.isLive && progress != null && progress.silentSeconds >= 60) {
-                Text("Quiet for ${formatSeconds(progress.silentSeconds)}", style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
+                Text("Quiet for ${formatSeconds(progress.silentSeconds)}", style = ZloTheme.type.bodySmall, color = colors.textSecondary)
             }
-            if (task.pendingChildren > 0) Text("Waiting for ${task.pendingChildren} more", style = MaterialTheme.typography.bodySmall)
+            if (task.pendingChildren > 0) Text("Waiting for ${task.pendingChildren} more", style = ZloTheme.type.bodySmall)
         }
         if (task.status.isLive && !task.cancelRequested) {
-            IconButton(onClick = onCancel) { Icon(Icons.Filled.Close, "Cancel ${task.title}", Modifier.size(18.dp), tint = colors.textSecondary) }
+            IconButton(onClick = onCancel) { Icon(Glyph.Close, "Cancel ${task.title}", Modifier.size(18.dp), tint = colors.textSecondary) }
         } else if (child != null) {
-            Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open thread", Modifier.size(18.dp), tint = colors.textSecondary)
+            Icon(Glyph.External, "Open thread", Modifier.size(18.dp), tint = colors.textSecondary)
         }
     }
 }
@@ -449,7 +426,7 @@ private fun OffloadDialog(
             Column {
                 Text(
                     "Continue this thread on a linked computer.",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = ZloTheme.type.bodySmall,
                     color = ZloTheme.colors.textSecondary,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -499,11 +476,11 @@ private fun ChoiceRow(
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        RadioButton(selected)
         Spacer(Modifier.size(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = ZloTheme.colors.textSecondary)
+            Text(title, style = ZloTheme.type.titleSmall)
+            Text(subtitle, style = ZloTheme.type.bodySmall, color = ZloTheme.colors.textSecondary)
         }
     }
 }

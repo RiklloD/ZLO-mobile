@@ -1,5 +1,6 @@
 package com.zlo.mobile.core.ui.components
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,12 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,46 +24,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zlo.mobile.core.model.InboxStatus
 import com.zlo.mobile.core.ui.theme.Geist
 import com.zlo.mobile.core.ui.theme.ZloTheme
-
-@Composable
-fun StatusPill(
-    status: InboxStatus,
-    modifier: Modifier = Modifier,
-    elapsedLabel: String? = null,
-) {
-    val c = ZloTheme.colors
-    val (label, color, icon) = when (status) {
-        InboxStatus.NEEDS_INPUT -> Triple("Needs you", c.statusNeedsInput, Icons.Outlined.PanTool)
-        InboxStatus.WORKING -> Triple("Working", c.statusWorking, Icons.Outlined.Timelapse)
-        InboxStatus.BACKGROUND -> Triple("Subagents", c.statusWorking, Icons.Outlined.AccountTree)
-        InboxStatus.DONE -> Triple("Done", c.success, Icons.Outlined.CheckCircle)
-        InboxStatus.WOKE -> Triple("Woke", c.success, Icons.Outlined.Alarm)
-        InboxStatus.FAILED -> Triple("Failed", c.danger, Icons.Outlined.ErrorOutline)
-        InboxStatus.INTERRUPTED -> Triple("Interrupted", c.danger, Icons.Outlined.PauseCircleOutline)
-        InboxStatus.LIMITED -> Triple("Limit hit", c.warning, Icons.Outlined.Speed)
-        InboxStatus.STOPPED -> Triple("Stopped", c.textSecondary, Icons.Outlined.StopCircle)
-        InboxStatus.UNKNOWN -> Triple("Active", c.textSecondary, Icons.Outlined.MoreHoriz)
-    }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(icon, null, Modifier.size(15.dp), tint = color)
-        Text(
-            if (status == InboxStatus.WORKING && elapsedLabel != null) "$label · $elapsedLabel" else label,
-            color = color, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-// Snoozing is an inbox state, independent of the run status.
-@Composable
-fun SnoozedMark(modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(Icons.Outlined.Snooze, null, Modifier.size(15.dp), tint = ZloTheme.colors.textSecondary)
-        Text("Snoozed", color = ZloTheme.colors.textSecondary, style = MaterialTheme.typography.labelMedium)
-    }
-}
 
 @Composable
 fun EngineBadge(
@@ -86,9 +43,9 @@ fun EngineBadge(
             text = shortModelLabel(label),
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             style = if (monospace) {
-                MaterialTheme.typography.labelSmall
+                ZloTheme.type.labelSmall
             } else {
-                MaterialTheme.typography.labelMedium
+                ZloTheme.type.labelMedium
             },
             color = colors.textSecondary,
             maxLines = 1,
@@ -129,7 +86,7 @@ fun ProfileMonogram(
             color = tint,
             fontSize = (size.value * 0.38f).sp,
             fontWeight = FontWeight.SemiBold,
-            fontFamily = Geist,
+            lineHeight = (size.value * 0.5f).sp,
         )
     }
 }
@@ -141,6 +98,7 @@ fun ZloEmptyState(
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    art: (@Composable () -> Unit)? = null,
 ) {
     val colors = ZloTheme.colors
     Column(
@@ -150,16 +108,20 @@ fun ZloEmptyState(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (art != null) {
+            art()
+            Spacer(Modifier.height(28.dp))
+        }
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium,
+            style = ZloTheme.type.titleMedium,
             color = colors.textPrimary,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
+            style = ZloTheme.type.bodyMedium,
             color = colors.textSecondary,
             textAlign = TextAlign.Center,
         )
@@ -173,6 +135,7 @@ fun ZloEmptyState(
 /** A model id as people read it: `claude-opus-5-5` → "Opus 5.5", `gpt-6.3-astra` → "GPT 6.3 Astra". */
 fun shortModelLabel(raw: String): String {
     val id = raw.trim()
+    if (id == "ironclaw") return "ZLO"
     if (!id.startsWith("claude-") && !id.startsWith("gpt-") && !id.startsWith("gemini-")) return id
     val name = if (id.startsWith("claude-")) {
         id.removePrefix("claude-").replace(Regex("([a-z]+)-(\\d+)-(\\d+)$"), "$1-$2.$3")

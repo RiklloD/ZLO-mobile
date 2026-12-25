@@ -41,5 +41,6 @@ fun DevicesScreen(
 fun ComputersScreen(
     container: AppContainer,
     onManageDevices: () -> Unit,
+    onOpenNotifications: () -> Unit,
     onOpenInbox: () -> Unit,
-) = ComputersScreenImpl(container, onManageDevices, onOpenInbox)
+) = ComputersScreenImpl(container, onManageDevices, onOpenNotifications, onOpenInbox)

@@ -1,7 +1,6 @@
 package com.zlo.mobile.feature.inbox.mission
 
 import com.zlo.mobile.core.model.AttentionItem
-import com.zlo.mobile.core.model.AttentionKind
 import com.zlo.mobile.core.model.HeldWord
 import com.zlo.mobile.core.model.MapProfile
 import com.zlo.mobile.core.model.MapProject
@@ -9,7 +8,6 @@ import com.zlo.mobile.core.model.MapProjectState
 import com.zlo.mobile.core.model.MapTask
 import com.zlo.mobile.core.model.MapTaskState
 import com.zlo.mobile.core.model.MissionDate
-import com.zlo.mobile.core.model.MissionLedgerRow
 import com.zlo.mobile.core.model.MissionMap
 import com.zlo.mobile.core.model.MissionPlace
 import com.zlo.mobile.core.model.MissionPresentAction
@@ -18,9 +16,7 @@ import com.zlo.mobile.core.model.OutcomeSource
 import com.zlo.mobile.core.model.WorkPlan
 import com.zlo.mobile.core.model.WorkPulse
 import com.zlo.mobile.feature.inbox.domain.ReasonPreview
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
@@ -38,8 +34,8 @@ data class Far(val done: Int, val total: Int, val tasks: Boolean) {
     val words: String get() = if (tasks) "$done of $total tasks" else "$done of $total"
 }
 
-/** The rules the desktop's garden goes by (`tools/ironclaw_blood/app/mission`), told for a phone. */
-object Garden {
+/** The rules the desktop's Mission Control goes by (`tools/ironclaw_blood/app/mission`), told for a phone. */
+object Work {
     /** Nothing from an agent that thinks for this long, or while a tool runs, and it may hang. */
     private const val QUIET_MODEL_MS = 300_000L
     private const val QUIET_TOOL_MS = 1_200_000L
@@ -102,11 +98,6 @@ object Garden {
         return listOf(Said(words, Sign.STILL))
     }
 
-    /** The projects of a profile as they are listed: what needs the person first, then the latest. */
-    fun ordered(profile: MapProfile, attention: List<AttentionItem>): List<Pair<MapProject, Sign>> =
-        profile.projects.map { it to sign(it, attention) }
-            .sortedWith(compareBy<Pair<MapProject, Sign>> { it.second }.thenByDescending { it.first.lastActivityAt })
-
     fun far(plan: WorkPlan?, tasks: List<MapTask> = emptyList()): Far? = when {
         plan != null && plan.total > 0 -> Far(plan.done, plan.total, tasks = false)
         tasks.size > 1 -> Far(tasks.count { it.state == MapTaskState.DONE || it.state == MapTaskState.NEW_RESULT }, tasks.size, tasks = true)
@@ -146,29 +137,31 @@ object Garden {
         }
     }
 
+    /** What work that runs is at, whatever else it asks. */
+    fun doingLine(project: MapProject, now: Long): String {
+        val busiest = project.tasks.filter { it.state == MapTaskState.WORKING }.maxByOrNull { it.activitySeq }
+        val waiting = project.tasks.firstOrNull { it.state == MapTaskState.LIMITED }
+        val snag = project.takeIf { it.workingSince != null }?.let { snag(it.liveVerb, it.pulse, it.plan, now) }
+            ?: project.tasks.firstNotNullOfOrNull { t -> if (t.state == MapTaskState.WORKING) snag(t.liveVerb, t.pulse, t.plan, now) else null }
+        return when {
+            project.workingSince == null && busiest == null && waiting != null -> limited(waiting.limitResetAt, now)
+            project.runsOn?.reachable == false -> "${project.runsOn!!.label.ifBlank { "Its computer" }} is away"
+            else -> doing(null, project.liveVerb ?: busiest?.liveVerb, snag,
+                project.workingSince ?: busiest?.workingSince, now)
+        }
+    }
+
     /** The one thing that matters now: what it asks, what it is doing, or what came of it. */
-    fun projectLine(project: MapProject, attention: List<AttentionItem>, now: Long): String {
+    fun projectLine(project: MapProject, attention: List<AttentionItem>, now: Long): String? {
         val asks = asksOf(project, attention)
         return when (sign(project, attention)) {
             Sign.ASKS -> asks.first { !it.kind.stopped }.question
             Sign.BROKEN -> asks.first().let { a -> a.why?.let(ReasonPreview::firstProse) ?: a.question }
-            Sign.WORKING -> {
-                val busiest = project.tasks.filter { it.state == MapTaskState.WORKING }.maxByOrNull { it.activitySeq }
-                val waiting = project.tasks.firstOrNull { it.state == MapTaskState.LIMITED }
-                val snag = project.takeIf { it.workingSince != null }?.let { snag(it.liveVerb, it.pulse, it.plan, now) }
-                    ?: project.tasks.firstNotNullOfOrNull { t -> if (t.state == MapTaskState.WORKING) snag(t.liveVerb, t.pulse, t.plan, now) else null }
-                when {
-                    project.workingSince == null && busiest == null && waiting != null -> limited(waiting.limitResetAt, now)
-                    project.runsOn?.reachable == false -> "${project.runsOn!!.label.ifBlank { "Its computer" }} is away"
-                    else -> doing(far(project.plan, project.tasks), project.liveVerb ?: busiest?.liveVerb, snag,
-                        project.workingSince ?: busiest?.workingSince, now)
-                }
-            }
+            Sign.WORKING -> doingLine(project, now)
             Sign.NEWS -> result(project.outcome, project.outcomeSource)
                 ?: project.tasks.firstOrNull { it.state == MapTaskState.NEW_RESULT }?.let { result(it.outcome, it.outcomeSource) }
                 ?: "Finished ${ago(project.lastActivityAt, now)}"
             Sign.STILL -> result(project.outcome, project.outcomeSource)
-                ?: if (project.state == MapProjectState.PARKED) "Idle for ${span(project.lastActivityAt, now)}" else "Nothing is running"
         }
     }
 
@@ -195,6 +188,9 @@ object Garden {
         }
     }
 
+    /** For the end of a row: "now", "14m", "2h", "3d". */
+    fun short(at: Long, now: Long): String = com.zlo.mobile.core.ui.components.formatRelativeTime(at, now)
+
     fun ago(at: Long, now: Long): String = if (now - at < 2 * MINUTE) "just now" else "${span(at, now)} ago"
 
     // ------------------------------------------------------------------ days
@@ -220,82 +216,12 @@ object Garden {
         }
     }
 
-    // ------------------------------------------------------------------ the desk
-
-    /** A result the person has not read: a project's own, or one of its tasks'. */
-    data class News(val profile: MapProfile, val project: MapProject, val task: MapTask?) {
-        val threadId: String get() = task?.threadId ?: project.leadThreadId
-        val title: String get() = task?.title?.ifBlank { null } ?: project.displayTitle
-        val at: Long get() = task?.lastActivityAt ?: project.lastEndedAt ?: project.lastActivityAt
-        val said: String? get() = if (task != null) result(task.outcome, task.outcomeSource) else result(project.outcome, project.outcomeSource)
-    }
-
-    fun news(map: MissionMap): List<News> = map.profiles.flatMap { profile ->
-        profile.projects.flatMap { p ->
-            // A project's own result speaks for its tasks.
-            if (p.state == MapProjectState.COMPLETE_UNREAD) listOf(News(profile, p, null))
-            else p.tasks.filter { it.state == MapTaskState.NEW_RESULT }.map { News(profile, p, it) }
-        }
-    }.sortedByDescending { it.at }
-
-    fun working(map: MissionMap): List<Pair<MapProfile, MapProject>> = map.profiles
-        .flatMap { f -> f.projects.filter { sign(it, map.attention) == Sign.WORKING }.map { f to it } }
-        .sortedByDescending { it.second.workingSince ?: it.second.lastActivityAt }
-
     /** What waits for a decision before what has stopped; in each the computer's own order (what blocks others first). */
     fun waiting(attention: List<AttentionItem>): List<AttentionItem> = attention.sortedBy { it.kind.stopped }
-
-    // ------------------------------------------------------------------ the history
-
-    /** One thing that came in: settled work, or a result that is still in the garden. */
-    data class Came(val row: MissionLedgerRow, val at: Long, val settled: Boolean, val fresh: Boolean = false)
-
-    /** What is still in the garden and has a result, as history rows. */
-    fun stillHere(map: MissionMap, profileId: String?): List<Came> = map.profiles
-        .filter { profileId == null || it.profileId == profileId }
-        .flatMap { f ->
-            f.projects.filter {
-                (it.state == MapProjectState.COMPLETE_UNREAD || it.state == MapProjectState.COMPLETE_READ) && !it.outcome.isNullOrBlank()
-            }.map { p ->
-                Came(
-                    MissionLedgerRow(p.leadThreadId, f.profileId, p.displayTitle, p.goal?.objective, p.outcome, p.outcomeSource,
-                        p.made, p.changed, 0L, p.lastActivityAt, p.tasks.size),
-                    at = p.lastEndedAt ?: p.lastActivityAt,
-                    settled = false,
-                    fresh = p.state == MapProjectState.COMPLETE_UNREAD,
-                )
-            }
-        }
-
-    /** Both as one list, newest first, by day. While there is [more] settled work to read, nothing older than the last read is told. */
-    fun timeline(
-        settled: List<MissionLedgerRow>,
-        here: List<Came>,
-        more: Boolean,
-        zone: ZoneId = ZoneId.systemDefault(),
-    ): List<Pair<LocalDate, List<Came>>> {
-        val past = settled.map { Came(it, it.settledAt, settled = true) }
-        val known = past.mapTo(hashSetOf()) { it.row.threadId }
-        val edge = if (more) past.minOfOrNull { it.at } ?: Long.MAX_VALUE else Long.MIN_VALUE
-        return (past + here.filter { it.row.threadId !in known && it.at >= edge })
-            .sortedByDescending { it.at }
-            .groupBy { Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() }
-            .toList()
-    }
 
     /** What holds here, what the person said before what follows from an answer. */
     fun holds(profile: MapProfile): List<HeldWord> = profile.holds.sortedBy { it.question != null }
 
-    fun kindLabel(kind: AttentionKind): String = when (kind) {
-        AttentionKind.APPROVAL, AttentionKind.CLI_APPROVAL -> "Approval"
-        AttentionKind.SIGN_IN -> "Sign-in"
-        AttentionKind.QUESTION -> "Question"
-        AttentionKind.SECRET -> "Secret"
-        AttentionKind.LINK_COMPUTER -> "Link a computer"
-        AttentionKind.CHECK_FAILED -> "Goal check"
-        AttentionKind.BROKEN -> "Stopped"
-        AttentionKind.UNKNOWN -> "Needs you"
-    }
 }
 
 /** What a phone makes of something Nova asked an open app to do. */
@@ -309,7 +235,7 @@ sealed interface NovaCue {
         data class Profile(val profileId: String) : Way
         data class Project(val threadId: String) : Way
         data class Thread(val threadId: String) : Way
-        data object Desk : Way
+        data object Inbox : Way
         data class History(val profileId: String?) : Way
         data object Computers : Way
     }
@@ -338,12 +264,12 @@ sealed interface NovaCue {
                 MissionPresentAction.FLY_TO_PROFILE -> profile()
                 MissionPresentAction.FLY_TO_PROJECT, MissionPresentAction.OPEN_SHEET,
                 MissionPresentAction.OPEN_FILE, MissionPresentAction.OPEN_CHANGE -> work() ?: profile()
-                MissionPresentAction.SURFACE_DECISION -> Go("Decide on the Desk", Way.Desk)
-                MissionPresentAction.CATCH_UP -> Go("Catch up on the Desk", Way.Desk)
+                MissionPresentAction.SURFACE_DECISION -> Go("Decide in the inbox", Way.Inbox)
+                MissionPresentAction.CATCH_UP -> Go("Catch up in the inbox", Way.Inbox)
                 MissionPresentAction.OPEN_HISTORY -> Go("Open the history", Way.History(x.profileId))
                 MissionPresentAction.OPEN_PLACE -> when (x.place) {
                     MissionPlace.COMPUTERS -> Go("Open Computers", Way.Computers)
-                    MissionPlace.ACTIVITY, MissionPlace.AGENTS -> Go("Open the Desk", Way.Desk)
+                    MissionPlace.ACTIVITY, MissionPlace.AGENTS -> Go("Open the inbox", Way.Inbox)
                     else -> null
                 }
                 // Only the desktop app keeps these until the other computer answers.

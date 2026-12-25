@@ -3,7 +3,6 @@ package com.zlo.mobile.feature.inbox.mission
 import com.zlo.mobile.core.model.AttentionItem
 import com.zlo.mobile.core.model.AttentionReply
 import com.zlo.mobile.core.model.GardenPlace
-import com.zlo.mobile.core.model.MapProject
 import com.zlo.mobile.core.model.MissionChange
 import com.zlo.mobile.core.model.MissionOrigin
 import com.zlo.mobile.core.model.MissionStartRequest
@@ -22,8 +21,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-/** Something to say at the foot of the screen; [undo] takes it back on the computer it was done on. */
-data class MissionMessage(val text: String, val isError: Boolean = false, val environmentId: String? = null, val undo: MissionChange? = null)
+/** Something to say at the foot of the screen. */
+data class MissionMessage(val text: String, val isError: Boolean = false)
 
 /**
  * What the person does to the mission. A change shows at once: what was answered or settled is
@@ -50,38 +49,10 @@ class MissionActions(private val scope: CoroutineScope, private val repository: 
         send(reply, hide = item.sourceRef, failed = "Your answer didn't get through")
     }
 
-    fun settle(project: MapProject) = send(
-        MissionChange.Settle(listOf(project.projectId), settle = true),
-        hide = project.projectId,
-        done = "Settled “${project.displayTitle.take(40)}”",
-        undo = MissionChange.Settle(listOf(project.projectId), settle = false),
-        failed = "“${project.displayTitle.take(40)}” was not settled",
-    )
-
-    fun bringBack(threadId: String, title: String) = send(
-        MissionChange.Settle(listOf(threadId), settle = false),
-        done = "“${title.take(40)}” is back in the garden",
-        undo = MissionChange.Settle(listOf(threadId), settle = true),
-        failed = "“${title.take(40)}” could not be brought back",
-    )
-
-    fun markRead(projectId: String) = send(MissionChange.MarkRead(projectId), failed = "It could not be marked read")
-
-    fun keep(project: MapProject) = send(
-        MissionChange.Keep(project.leadThreadId, !project.keep),
-        done = if (project.keep) "It may settle by itself again" else "Kept in the garden",
-        failed = "That didn't go through",
-    )
-
     fun drop(id: String, what: String) = send(MissionChange.Drop(id), hide = id, done = "Removed “${what.take(40)}”", failed = "It could not be removed")
 
     fun holdWord(profileId: String, text: String) =
         send(MissionChange.HoldWord(profileId, text.trim()), done = "This holds from now on", failed = "It could not be kept")
-
-    fun undo(message: MissionMessage) {
-        val change = message.undo ?: return
-        send(change, failed = "It could not be undone", on = message.environmentId)
-    }
 
     /** Tells the computer the person has it before them, so that Nova need not nudge. Once each, and silently. */
     fun saw(items: List<AttentionItem>) {
@@ -133,10 +104,8 @@ class MissionActions(private val scope: CoroutineScope, private val repository: 
         failed: String,
         hide: String? = null,
         done: String? = null,
-        undo: MissionChange? = null,
-        on: String? = here,
     ) {
-        if (on == null) return
+        val on = here ?: return
         if (hide != null) _hidden.update { it + hide }
         scope.launch {
             try {
@@ -144,7 +113,7 @@ class MissionActions(private val scope: CoroutineScope, private val repository: 
                 val result = withContext(NonCancellable) { repository.changeMission(on, change) }
                 result.fold(
                     {
-                        if (done != null) _messages.trySend(MissionMessage(done, environmentId = on, undo = undo))
+                        if (done != null) _messages.trySend(MissionMessage(done))
                         // The computer may still list for a moment what it has taken in.
                         if (hide != null && lists(hide)) {
                             delay(LINGERS_MS)

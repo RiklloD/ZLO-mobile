@@ -1,5 +1,6 @@
 package com.zlo.mobile
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,13 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,14 +55,14 @@ internal fun NovaBanner(
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.Top,
     ) {
-        Icon(Icons.Outlined.AutoAwesome, "Nova", Modifier.padding(top = 14.dp).size(18.dp), tint = c.textSecondary)
+        Icon(Glyph.Nova, "Nova", Modifier.padding(top = 14.dp).size(18.dp), tint = c.textSecondary)
         Column(Modifier.weight(1f).padding(start = Space.md, end = Space.sm, top = Space.sm, bottom = Space.sm)) {
             when (cue) {
                 is NovaCue.Start -> {
-                    Text("Nova would like to start this in ${cue.profileName}", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                    Text("Nova would like to start this in ${cue.profileName}", style = ZloTheme.type.bodySmall, color = c.textSecondary)
                     Text(cue.prompt, Modifier.padding(vertical = Space.xs).heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
-                        style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
-                    if (cue.elsewhere) Text("It is for another computer. Start it in ZLO there.", style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+                        style = ZloTheme.type.titleMedium, color = c.textPrimary)
+                    if (cue.elsewhere) Text("It is for another computer. Start it in ZLO there.", style = ZloTheme.type.bodySmall, color = c.textSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                         // Neither answer stands out: it starts on the person's word alone.
                         if (!cue.elsewhere) ZloSecondaryButton("Start", {
@@ -79,11 +73,11 @@ internal fun NovaBanner(
                     }
                 }
                 is NovaCue.Go -> ZloTextButton(cue.label, { onGo(cue.to) })
-                is NovaCue.Note -> Text(cue.text, Modifier.padding(vertical = Space.sm), style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                is NovaCue.Note -> Text(cue.text, Modifier.padding(vertical = Space.sm), style = ZloTheme.type.bodyMedium, color = c.textPrimary)
             }
         }
         if (cue !is NovaCue.Start) IconButton(onDismiss) {
-            Icon(Icons.Rounded.Close, "Dismiss", Modifier.size(18.dp), tint = c.textSecondary)
+            Icon(Glyph.Close, "Dismiss", Modifier.size(18.dp), tint = c.textSecondary)
         }
     }
 }

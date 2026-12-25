@@ -1,5 +1,6 @@
 package com.zlo.mobile.feature.inbox.ui
 
+import com.zlo.mobile.core.ui.kit.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,41 +20,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.rounded.Archive
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DoneAll
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Unarchive
-import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,19 +37,18 @@ import com.zlo.mobile.core.model.AppContainer
 import com.zlo.mobile.core.model.ConnectionStatus
 import com.zlo.mobile.core.model.InboxRow
 import com.zlo.mobile.core.model.InboxState
-import com.zlo.mobile.core.model.InboxStatus
 import com.zlo.mobile.core.model.SavedEnvironment
 import com.zlo.mobile.core.model.ThreadMoves
+import com.zlo.mobile.core.ui.components.ZloActionRow
+import com.zlo.mobile.core.ui.components.ZloSheet
 import com.zlo.mobile.core.ui.components.formatRelativeTime
+import com.zlo.mobile.core.ui.theme.Radius
+import com.zlo.mobile.core.ui.theme.Space
+import com.zlo.mobile.feature.inbox.domain.SnoozeTimes
 import com.zlo.mobile.core.ui.theme.ZloTheme
 import com.zlo.mobile.feature.inbox.domain.InboxOrganizer
 import com.zlo.mobile.feature.inbox.domain.SnoozeOption
-import com.zlo.mobile.feature.inbox.state.InboxMessage
 import com.zlo.mobile.feature.inbox.state.ThreadAction
-import com.zlo.mobile.feature.inbox.state.UndoSpec
-import java.text.DateFormat
-import java.util.Date
-import kotlinx.coroutines.flow.Flow
 
 /** Host label + live connection dot; opens the host switcher. */
 @Composable
@@ -106,50 +79,29 @@ internal fun HostPill(container: AppContainer, onClick: () -> Unit) {
         Column(Modifier.weight(1f, fill = false)) {
             Text(
                 text = label ?: "No computer",
-                style = MaterialTheme.typography.labelLarge,
+                style = ZloTheme.type.labelLarge,
                 color = c.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 180.dp),
             )
             if (status !is ConnectionStatus.Live) {
-                Text(stateText, style = MaterialTheme.typography.labelMedium, color = dot, maxLines = 1)
+                Text(stateText, style = ZloTheme.type.labelMedium, color = dot, maxLines = 1)
             }
         }
         Icon(
-            Icons.Rounded.KeyboardArrowDown,
-            contentDescription = "Switch computer",
+            Glyph.ChevronDown,
+            description = "Switch computer",
             tint = c.textTertiary,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.padding(start = 3.dp).size(16.dp),
         )
     }
 }
 
-/** Shows controller messages as snackbars; Undo re-applies the inverse action. */
-@Composable
-internal fun InboxMessagesEffect(
-    messages: Flow<InboxMessage>,
-    snackbar: SnackbarHostState,
-    onUndo: (UndoSpec) -> Unit,
-) {
-    val undo by rememberUpdatedState(onUndo)
-    LaunchedEffect(messages, snackbar) {
-        messages.collect { msg ->
-            snackbar.currentSnackbarData?.dismiss()
-            val result = snackbar.showSnackbar(
-                message = msg.text,
-                actionLabel = if (msg.undo != null) "Undo" else null,
-                withDismissAction = msg.isError,
-                duration = if (msg.isError) SnackbarDuration.Long else SnackbarDuration.Short,
-            )
-            if (result == SnackbarResult.ActionPerformed) msg.undo?.let(undo)
-        }
-    }
-}
-
-/** Holds which row's action sheet is open plus the delete confirmation. */
+/** Which row's actions, or times to snooze it to, are open, and what is about to be deleted. */
 internal class ThreadActionsUiState {
     var sheetRow by mutableStateOf<InboxRow?>(null)
+    var snoozeRow by mutableStateOf<InboxRow?>(null)
     var confirmDelete by mutableStateOf<InboxRow?>(null)
 }
 
@@ -157,11 +109,7 @@ internal class ThreadActionsUiState {
 internal fun rememberThreadActionsUiState() = remember { ThreadActionsUiState() }
 
 @Composable
-internal fun ThreadActionsHost(
-    state: ThreadActionsUiState,
-    container: AppContainer,
-    onAction: (InboxRow, ThreadAction) -> Unit,
-) {
+internal fun ThreadActionsHost(state: ThreadActionsUiState, container: AppContainer, onAction: (InboxRow, ThreadAction) -> Unit) {
     state.sheetRow?.let { row ->
         val environments by container.connectionStore.environments.collectAsStateWithLifecycle()
         val activeId by container.connectionStore.activeEnvironmentId.collectAsStateWithLifecycle()
@@ -179,29 +127,40 @@ internal fun ThreadActionsHost(
             },
         )
     }
+    state.snoozeRow?.let { row ->
+        ZloSheet({ state.snoozeRow = null }) {
+            SheetTitle(row.displayTitle, "Snooze until")
+            SnoozeRow { option ->
+                state.snoozeRow = null
+                onAction(row, ThreadAction.Snooze(option))
+            }
+            Spacer(Modifier.height(Space.lg))
+        }
+    }
     state.confirmDelete?.let { row ->
         AlertDialog(
             onDismissRequest = { state.confirmDelete = null },
             title = { Text("Delete thread?") },
-            text = {
-                Text("“${row.displayTitle}” and its history will be deleted on the computer. This can't be undone.")
-            },
+            text = { Text("“${row.displayTitle}” and its history will be deleted on the computer. This can't be undone.") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton({
                     state.confirmDelete = null
                     onAction(row, ThreadAction.Delete)
-                }) {
-                    Text("Delete", color = ZloTheme.colors.statusFailed)
-                }
+                }) { Text("Delete", color = ZloTheme.colors.statusFailed) }
             },
-            dismissButton = {
-                TextButton(onClick = { state.confirmDelete = null }) { Text("Cancel") }
-            },
+            dismissButton = { TextButton({ state.confirmDelete = null }) { Text("Cancel") } },
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SheetTitle(title: String, under: String) {
+    Column(Modifier.padding(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.md)) {
+        Text(title, style = ZloTheme.type.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(under, Modifier.padding(top = 2.dp), style = ZloTheme.type.bodySmall, color = ZloTheme.colors.textSecondary)
+    }
+}
+
 @Composable
 private fun ThreadActionsSheet(
     row: InboxRow,
@@ -209,114 +168,32 @@ private fun ThreadActionsSheet(
     onContinueOn: (SavedEnvironment) -> Unit,
     onDismiss: () -> Unit,
     onAction: (ThreadAction) -> Unit,
-) {
-    val c = ZloTheme.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = c.surfaceCard,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 12.dp),
-        ) {
-            Column(Modifier.padding(horizontal = 20.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusDot(row.status)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = row.displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = c.textPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = sheetSubtitle(row),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.textSecondary,
-                )
-            }
-            if (InboxOrganizer.canSettle(row) && !InboxOrganizer.isParked(row)) {
-                Text("Swipe left to settle. Press and hold for these actions.",
-                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
-            }
-            Spacer(Modifier.height(12.dp))
-            HorizontalDivider(color = c.hairline, thickness = 0.5.dp)
-
-            val pinned = row.state == InboxState.PINNED
-            ActionRow(
-                icon = if (pinned) Icons.Outlined.PushPin else Icons.Rounded.PushPin,
-                label = if (pinned) "Unpin" else "Pin",
-                onClick = { onAction(if (pinned) ThreadAction.Unpin else ThreadAction.Pin) },
-            )
-            if (row.state == InboxState.SNOOZED) {
-                ActionRow(Icons.Rounded.WbSunny, "Wake now", onClick = { onAction(ThreadAction.Wake) })
-            }
-            if (row.state != InboxState.SETTLED) {
-                Text(
-                    text = "Snooze",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = c.textSecondary,
-                    modifier = Modifier.padding(start = 20.dp, top = 10.dp, bottom = 2.dp),
-                )
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SnoozeOption.entries.forEach { option ->
-                        SnoozeTile(option, Modifier.weight(1f)) { onAction(ThreadAction.Snooze(option)) }
-                    }
-                }
-            }
-            if (row.state == InboxState.SETTLED) {
-                ActionRow(Icons.Rounded.Unarchive, "Move back to Inbox", onClick = { onAction(ThreadAction.Unsettle) })
-            } else if (InboxOrganizer.canSettle(row)) {
-                ActionRow(Icons.Rounded.Archive, "Settle", onClick = { onAction(ThreadAction.Settle) })
-            }
-            if (row.status == InboxStatus.DONE || row.status == InboxStatus.WOKE) {
-                ActionRow(Icons.Rounded.DoneAll, "Mark read", onClick = { onAction(ThreadAction.MarkRead) })
-            }
-            // A moved thread continues elsewhere already; it is sent once.
-            if (otherComputers.isNotEmpty() && row.movedTo == null) {
-                HorizontalDivider(color = c.hairline, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
-                val blocker = ThreadMoves.blocker(row)
-                otherComputers.forEach { env ->
-                    ActionRow(
-                        icon = Icons.Rounded.Computer,
-                        label = "Continue on ${env.label}",
-                        note = blocker,
-                        enabled = blocker == null,
-                        onClick = { onContinueOn(env) },
-                    )
-                }
-            }
-            HorizontalDivider(color = c.hairline, thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
-            ActionRow(
-                icon = Icons.Rounded.DeleteOutline,
-                label = "Delete thread…",
-                tint = c.statusFailed,
-                onClick = { onAction(ThreadAction.Delete) },
-            )
+) = ZloSheet(onDismiss) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Space.sm)) {
+        SheetTitle(row.displayTitle, sheetSubtitle(row))
+        if (row.state != InboxState.SETTLED) {
+            SnoozeRow { onAction(ThreadAction.Snooze(it)) }
+            Spacer(Modifier.height(Space.sm))
         }
+        val pinned = row.state == InboxState.PINNED
+        if (row.state == InboxState.SNOOZED) ZloActionRow(Glyph.Sun, "Wake now", { onAction(ThreadAction.Wake) })
+        if (row.state == InboxState.SETTLED) ZloActionRow(Glyph.Unarchive, "Move back to Inbox", { onAction(ThreadAction.Unsettle) })
+        else if (InboxOrganizer.canSettle(row)) ZloActionRow(Glyph.Archive, "Settle", { onAction(ThreadAction.Settle) })
+        ZloActionRow(if (pinned) Glyph.Unpin else Glyph.Pin, if (pinned) "Unpin" else "Pin", { onAction(if (pinned) ThreadAction.Unpin else ThreadAction.Pin) })
+        if (InboxOrganizer.isUnread(row)) ZloActionRow(Glyph.CheckAll, "Mark read", { onAction(ThreadAction.MarkRead) })
+        // A moved thread continues elsewhere already; it is sent once.
+        if (row.movedTo == null) {
+            val blocker = ThreadMoves.blocker(row)
+            otherComputers.forEach { env -> ZloActionRow(Glyph.Computer, "Continue on ${env.label}", { onContinueOn(env) }, note = blocker, enabled = blocker == null) }
+        }
+        ZloActionRow(Glyph.Trash, "Delete thread…", { onAction(ThreadAction.Delete) }, ink = ZloTheme.colors.statusFailed)
     }
 }
 
 private fun sheetSubtitle(row: InboxRow): String {
     val parts = mutableListOf<String>()
     when (row.state) {
-        InboxState.SNOOZED -> row.snoozeUntil?.let {
-            parts += "Snoozed until " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it))
-        } ?: run { parts += "Snoozed" }
+        InboxState.SNOOZED -> parts += row.snoozeUntil?.let { SnoozeTimes.wakeLabel(it, System.currentTimeMillis()) } ?: "Snoozed"
         InboxState.SETTLED -> parts += "Settled"
         InboxState.PINNED -> parts += "Pinned"
         else -> Unit
@@ -328,45 +205,16 @@ private fun sheetSubtitle(row: InboxRow): String {
 }
 
 @Composable
-private fun SnoozeTile(option: SnoozeOption, modifier: Modifier, onClick: () -> Unit) {
+private fun SnoozeRow(onPick: (SnoozeOption) -> Unit) {
     val c = ZloTheme.colors
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(c.surfaceElevated)
-            .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.height(4.dp))
-        Text(option.label, style = MaterialTheme.typography.labelMedium, color = c.textPrimary, textAlign = TextAlign.Center)
-    }
-}
-
-@Composable
-private fun ActionRow(
-    icon: ImageVector,
-    label: String,
-    tint: Color = ZloTheme.colors.textPrimary,
-    note: String? = null,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    val ink = if (enabled) tint else ZloTheme.colors.textSecondary
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(16.dp))
-        Column {
-            Text(label, style = MaterialTheme.typography.bodyLarge, color = ink, fontWeight = FontWeight.Medium)
-            if (note != null) {
-                Text(note, style = MaterialTheme.typography.bodySmall, color = ZloTheme.colors.textSecondary)
+    Row(Modifier.fillMaxWidth().padding(horizontal = Space.gutter), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+        SnoozeOption.entries.forEach { option ->
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(Radius.card)).background(c.surfaceElevated).clickable { onPick(option) }.padding(vertical = Space.md, horizontal = Space.xs),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Glyph.Moon, null, Modifier.size(17.dp), tint = c.textSecondary)
+                Text(option.label, style = ZloTheme.type.labelMedium, textAlign = TextAlign.Center)
             }
         }
     }

@@ -1,13 +1,13 @@
 package com.zlo.mobile
 
 import android.app.Application
+import com.zlo.mobile.core.ui.kit.Surface
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -86,72 +86,44 @@ class MissionScreens {
         settle()
     }
 
-    @Test fun garden() = scene("garden") {
-        compose.onNodeWithText("2 wait on you", substring = true).assertExists()
+    @Test fun home() = scene("home") {
+        await("Allow Bash to run this?")
         compose.onNodeWithContentDescription("3 waiting on you", useUnmergedTree = true).assertExists()
     }
 
-    @Test fun gardenLight() = scene("garden-light", dark = false)
+    @Test fun homeLight() = scene("home-light", dark = false) { await("Allow Bash to run this?") }
 
-    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi")
-    fun gardenSmall() = scene("garden-small", type = 1.3f)
-
-    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi")
-    fun deskSmall() = scene("desk-small", type = 1.3f) { tab("Desk") }
-
-    @Test fun gardenLoading() {
-        repo.mission.value = MissionSnapshot(repo.activeEnvironmentId.value)
-        scene("garden-loading")
+    @Test fun homeBelow() = scene("home-below") {
+        await("Allow Bash to run this?")
+        scrollTo("Rewrite the pairing guide")
+        compose.onNodeWithText("3 of 4", substring = true).assertExists()
     }
 
-    @Test fun gardenOffline() {
-        repo.mission.value = MissionSnapshot(repo.activeEnvironmentId.value, error = "Could not reach Studio Mac. Check that it is awake and on your tailnet.")
-        scene("garden-offline") {
-            // What the phone kept is still a press away.
-            press("Open the conversations kept on this phone")
-            await("Synthesize literature review section 3")
-            compose.onNodeWithContentDescription("Back").performClick()
-        }
-    }
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun homeSmall() = scene("home-small", type = 1.3f) { await("Allow Bash to run this?") }
 
-    @Test fun gardenStale() {
+    /** What the phone kept can be read, and nothing can be answered on it. */
+    @Test fun homeStale() {
         repo.mission.value = repo.mission.value.copy(fresh = false, error = "Could not reach Studio Mac.")
-        scene("garden-stale") {
-            tab("Desk")
+        scene("home-stale") {
+            await("Allow Bash to run this?")
             compose.onNodeWithText("Approve").assertIsNotEnabled()
         }
     }
 
-    @Test fun gardenEmpty() = scene("garden-empty", missionContainer(MissionMap(1)))
-
     @Test fun olderComputer() = scene("older-computer", FakeAppContainer()) {
-        compose.onNode(hasText("Garden") and isSelectable()).assertDoesNotExist()
+        await("Verify Tailscale pairing")
+        compose.onNodeWithContentDescription("Ask Nova").assertDoesNotExist()
         tab("Profiles")
         tab("Inbox")
-        await("Needs you")
+        await("Verify Tailscale pairing")
     }
 
-    @Test fun anotherComputerIsOlder() = scene("switched-to-older") {
-        tab("Desk")
-        repo.mission.value = MissionSnapshot("env-fake-other", MissionSupport.UNSUPPORTED, fresh = true)
-        settle()
-        await("Needs you")
-    }
-
-    @Test fun desk() = scene("desk") { tab("Desk") }
-
-    @Test fun deskLight() = scene("desk-light", dark = false) { tab("Desk") }
-
-    @Test fun deskBelow() = scene("desk-below") {
-        tab("Desk")
-        scrollTo("Rewrite the pairing guide")
-    }
-
-    @Test fun deskAnswers() = scene("desk-answered") {
-        tab("Desk")
+    @Test fun answers() = scene("home-answered") {
+        await("Allow Bash to run this?")
         press("Approve")
+        // Three decisions: the next one opens as the first is gone.
         press("Android 8 and later")
-        scrollTo("Retry")
         press("Retry")
         assertEquals(
             listOf(
@@ -161,79 +133,88 @@ class MissionScreens {
             ),
             repo.missionChanges.filterIsInstance<AttentionReply>(),
         )
-        compose.onNodeWithText("Waiting on you").assertDoesNotExist()
         assertEquals(3, repo.missionChanges.filterIsInstance<MissionChange.Seen>().size)
     }
 
-    @Test fun deskOwnWords() = scene("desk-own-words") {
-        tab("Desk")
+    @Test fun ownWords() = scene("home-own-words") {
+        await("Which phones should the first version support?")
+        press("Which phones should the first version support?")
         scrollTo("Or in your own words")
         compose.onNodeWithText("Or in your own words").performTextInput("Only my own phone")
         settle()
-        press("Answer")
+        compose.onNodeWithContentDescription("Answer").performClick()
+        settle()
         assertEquals("Only my own phone", (repo.missionChanges.last() as AttentionReply.Answer).value)
     }
 
-    @Test fun projectWorking() = scene("project-working") { press("Build the ZLO Android app") }
-
-    @Test fun projectDone() = scene("project-done") {
-        press("Prepare the 1.4 release")
-        // Read after a moment, and what it told before is still there.
-        compose.mainClock.advanceTimeBy(1_500)
+    @Test fun tasks() = scene("home-tasks") {
+        await("Allow Bash to run this?")
+        scrollTo("Rewrite the pairing guide")
+        scrollTo("Build the ZLO Android app")
+        compose.onNodeWithContentDescription("Show tasks", useUnmergedTree = true).performClick()
         settle()
-        assertTrue(MissionChange.MarkRead("th-pinned-release") in repo.missionChanges)
-        compose.onNodeWithText("The changelog covers all 38 changes since 1.3.").assertExists()
+        compose.onNodeWithText("Editing InboxHome.kt", substring = true).assertExists()
     }
 
-    @Test fun projectGoesOn() = scene("project-goes-on") {
-        press("Prepare the 1.4 release")
-        scrollTo("Publish it")
+    @Test fun settled() = scene("settled") {
+        tab("Settled")
+        await("A retry raced the old stream. It now waits for the close.")
+    }
+
+    /** A plain question is answered in its conversation too. */
+    @Test fun questionInThread() = scene("project-thread") {
+        await("Allow Bash to run this?")
+        scrollTo("ZLO v1.3 release checklist & migration notes")
+        press("ZLO v1.3 release checklist & migration notes")
         press("Publish it")
-        compose.onNodeWithContentDescription("Send").performClick()
-        settle()
-        val said = repo.missionChanges.filterIsInstance<MissionChange.Say>().single()
-        assertEquals("th-pinned-release" to "Publish it", said.threadId to said.text)
-        compose.onNodeWithText("Go on with it").assertExists()
+        compose.onNode(hasSetTextAction()).assertTextContains("Publish it")
     }
 
-    @Test fun projectSettles() = scene("project-settled") {
-        press("Prepare the 1.4 release")
-        scrollTo("Settle")
-        press("Settle")
-        assertTrue(MissionChange.Settle(listOf("th-pinned-release"), true) in repo.missionChanges)
-        compose.onNodeWithText("Prepare the 1.4 release").assertDoesNotExist()
-        compose.onNodeWithText("Undo").assertExists()
+    @Test fun profiles() = scene("profiles-mission") {
+        tab("Profiles")
+        await("Pairing works; the screens come next.")
     }
 
-    @Test fun planet() = scene("planet") { press("ZLO Mobile") }
-
-    @Test fun planetBelow() = scene("planet-below") {
+    @Test fun profile() = scene("profile-mission") {
+        tab("Profiles")
+        await("Pairing works; the screens come next.")
         press("ZLO Mobile")
+        await("Coming up")
+    }
+
+    @Test fun profileBelow() = scene("profile-mission-below") {
+        tab("Profiles")
+        await("Pairing works; the screens come next.")
+        press("ZLO Mobile")
+        await("Coming up")
         scrollTo("Something all its work should know")
     }
 
-    @Test fun planetSuggestion() = scene("planet-start") {
+    @Test fun suggestion() = scene("profile-start") {
+        tab("Profiles")
+        await("Pairing works; the screens come next.")
         press("ZLO Mobile")
+        await("Write the store listing")
         press("Write the store listing")
-        compose.onNodeWithText("New project").assertExists()
         compose.onNodeWithContentDescription("Send").performClick()
         settle()
         assertEquals("zlo-mobile" to "Write the store listing", repo.missionStarts.single().let { it.profileId to it.prompt })
     }
 
-    @Test fun history() = scene("history") {
-        tab("History")
-        await("Prepare the 1.4 release")
+    @Test fun compose() = scene("start") {
+        await("Allow Bash to run this?")
+        compose.onNodeWithContentDescription("Start something").performClick()
+        settle()
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Compare the three QR decoders on an old phone")
+        settle()
     }
 
-    @Test fun historySearch() = scene("history-search") {
-        tab("History")
-        compose.onNodeWithText("Search settled work").performTextInput("flaky")
-        compose.mainClock.advanceTimeBy(500)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Draft the release notes for 1.2").fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithContentDescription("Bring Fix the flaky reconnect test back to the garden").performClick()
+    @Test fun toNova() = scene("start-nova") {
+        await("Allow Bash to run this?")
+        compose.onNodeWithContentDescription("Start something").performClick()
         settle()
-        assertEquals(MissionChange.Settle(listOf("th-settled-flaky"), false), repo.missionChanges.last())
+        press("Nova")
+        compose.onNodeWithText("Tell Nova. She knows whose it is.").assertExists()
     }
 
     @Test fun novaProposes() = scene("nova-proposes") {
@@ -245,17 +226,34 @@ class MissionScreens {
     }
 
     @Test fun novaConversation() = scene("nova-conversation") {
-        press("Ask Nova")
+        await("Allow Bash to run this?")
+        compose.onNodeWithContentDescription("Ask Nova").performClick()
+        settle()
         repo.nova.value = NovaDirective(2, repo.activeEnvironmentId.value!!, MissionPresentDirective(MissionPresentAction.OPEN_SHEET, threadId = "th-pinned-release"))
         settle()
         press("Open “Prepare the 1.4 release”")
-        compose.onNodeWithText("What came of it").assertExists()
         compose.onNodeWithContentDescription("Back").performClick()
+        settle()
+        compose.onNodeWithText("Nova").assertExists()
     }
 
-    @Test fun allConversations() = scene("all-conversations") {
-        compose.onNodeWithContentDescription("All conversations").performClick()
+    /** A pairing link that opens the app leads to that computer, and waits for a yes. */
+    @Test fun pairingLink() = scene("connect-link", link = "https://studio-mac.tailabc123.ts.net:8443/pair#code=7KQ2M9XD4TRA") {
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Pair with", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Pair").assertExists()
+    }
+
+    @Test fun backKeepsThePlace() = scene("back-keeps-place") {
+        await("Allow Bash to run this?")
+        tab("Settled")
+        await("Draft the release notes for 1.2")
+        press("Draft the release notes for 1.2")
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         settle()
-        await("Settled")
+        compose.onNode(hasText("Settled") and isSelectable()).assertIsSelected()
+        tab("Computers")
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        settle()
+        compose.onNode(hasText("Inbox") and isSelectable() and hasAnySibling(hasText("Profiles"))).assertIsSelected()
     }
 }

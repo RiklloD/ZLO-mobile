@@ -103,7 +103,8 @@ class ThreadActionsController(
                     _patches.update { current ->
                         if (current[threadId] == patch) current - threadId else current
                     }
-                    _messages.trySend(
+                    // What the person never asked for in so many words doesn't complain either.
+                    if (announce || action != ThreadAction.MarkRead) _messages.trySend(
                         InboxMessage(
                             text = "Couldn't ${verb(action)} “${row.displayTitle.take(40)}”, so it was put back: " +
                                 (e.message ?: "network error"),

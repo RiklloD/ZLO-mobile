@@ -1,5 +1,8 @@
 package com.zlo.mobile.feature.connect
 
+import com.zlo.mobile.core.ui.kit.*
+import androidx.compose.ui.layout.layout
+import com.zlo.mobile.core.ui.components.ZloActionRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -13,13 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -89,6 +85,7 @@ internal fun friendlyHost(origin: String): String {
 internal fun ComputersScreenImpl(
     container: AppContainer,
     onManageDevices: () -> Unit,
+    onOpenNotifications: () -> Unit,
     onOpenInbox: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -104,21 +101,24 @@ internal fun ComputersScreenImpl(
         ZloTopBar("Computers")
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
             HostList(container)
-            if (activeId != null) {
-                TextButton(onClick = onManageDevices, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Rounded.Devices, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Paired devices")
-                }
+            Spacer(Modifier.height(8.dp))
+            Column(Modifier.layout { m, k ->
+                // The rows reach the screen's edges, their words stand with everything else.
+                val out = 20.dp.roundToPx()
+                val it = m.measure(k.copy(minWidth = k.maxWidth + 2 * out, maxWidth = k.maxWidth + 2 * out))
+                layout(k.maxWidth, it.height) { it.place(-out, 0) }
+            }) {
+                if (activeId != null) ZloActionRow(Glyph.Devices, "Paired devices", onManageDevices, leads = true)
+                ZloActionRow(Glyph.Bell, "Notifications", onOpenNotifications, leads = true)
             }
             Spacer(Modifier.height(24.dp))
             HorizontalDivider(color = colors.hairline)
             Spacer(Modifier.height(24.dp))
-            Text("Pair a computer", style = MaterialTheme.typography.titleMedium)
+            Text("Pair a computer", style = ZloTheme.type.titleMedium)
             if (scanStepFor(state) == ScanStep.Idle) {
                 Spacer(Modifier.height(6.dp))
                 Text("Open ZLO → Settings → Computers on the computer you want to pair.",
-                    style = MaterialTheme.typography.bodyMedium, color = colors.textSecondary)
+                    style = ZloTheme.type.bodyMedium, color = colors.textSecondary)
             }
             Spacer(Modifier.height(20.dp))
             PairingSteps(state = state, vm = vm) {

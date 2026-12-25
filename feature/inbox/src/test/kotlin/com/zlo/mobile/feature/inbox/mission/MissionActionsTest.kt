@@ -69,19 +69,6 @@ class MissionActionsTest {
     }
 
     @Test
-    fun `undo names the computer it was settled on, whichever is active by then`() = runTest(UnconfinedTestDispatcher()) {
-        val repo = held()
-        val actions = MissionActions(backgroundScope, repo)
-        val first = repo.missionState.value.environmentId!!
-        actions.settle(project)
-        val message = actions.messages.first()
-        repo.fake.mission.value = repo.fake.mission.value.copy(environmentId = "other")
-        actions.undo(message)
-        assertEquals(listOf(first, first), repo.sentTo)
-        assertEquals(MissionChange.Settle(listOf("p"), settle = false), repo.fake.missionChanges.last())
-    }
-
-    @Test
     fun `words sent again after a failure are the same message`() = runTest(UnconfinedTestDispatcher()) {
         val repo = held().apply { fail = true }
         val actions = MissionActions(backgroundScope, repo)
@@ -95,7 +82,7 @@ class MissionActionsTest {
     }
 
     @Test
-    fun `what is on the desk is marked seen once`() = runTest(UnconfinedTestDispatcher()) {
+    fun `what is on show is marked seen once`() = runTest(UnconfinedTestDispatcher()) {
         val repo = held()
         val actions = MissionActions(backgroundScope, repo)
         actions.saw(listOf(ask, ask.copy(sourceRef = "old", seenAt = 3)))
