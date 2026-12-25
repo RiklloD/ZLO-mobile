@@ -44,6 +44,9 @@ object ReasonPreview {
         return proseLines(text).lastOrNull()?.let(::truncate)
     }
 
+    /** The first thing a result written as Markdown says in plain words. */
+    fun firstProse(content: String): String? = proseLines(content).firstOrNull()?.let(::truncate)
+
     private fun proseLines(content: String): List<String> {
         val out = ArrayList<String>()
         var inFence = false

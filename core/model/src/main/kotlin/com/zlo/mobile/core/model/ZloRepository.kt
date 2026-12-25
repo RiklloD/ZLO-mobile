@@ -57,6 +57,35 @@ interface ZloRepository {
     suspend fun fetchProfileIcon(profileId: String): Result<ProfileIcon?>
     suspend fun searchHistory(query: String): Result<List<HistorySearchHit>>
 
+    // Mission Control: the garden, what needs the person, and the history of the active computer.
+    val missionState: StateFlow<MissionSnapshot>
+
+    /** The last thing Nova asked an open app to do, until [clearNovaDirective]. */
+    val novaDirective: StateFlow<NovaDirective?>
+    fun clearNovaDirective(id: Long)
+
+    /** Reads the map into [missionState]. Null: this computer has no Mission Control. */
+    suspend fun refreshMission(): Result<MissionMap?>
+
+    /*
+     * Everything below names the computer it is meant for. Once another one is active it is
+     * refused and nothing is sent: an answer never lands on a computer that didn't ask.
+     */
+
+    /** Settled work, newest first, a page at a time. */
+    suspend fun missionLedger(
+        environmentId: String,
+        profileId: String? = null,
+        query: String? = null,
+        cursor: String? = null,
+        limit: Int = 40,
+    ): Result<MissionLedgerPage>
+
+    /** Sends one change; [missionState] is up to date with it when this returns. */
+    suspend fun changeMission(environmentId: String, change: MissionChange): Result<Unit>
+    suspend fun startMission(environmentId: String, request: MissionStartRequest): Result<MissionStartResponse>
+    suspend fun novaThread(environmentId: String, place: GardenPlace): Result<MissionNovaThread>
+
     // Thread lifecycle & messaging
     suspend fun createProfileThread(
         profileId: String,

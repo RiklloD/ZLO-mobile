@@ -14,8 +14,16 @@ import java.util.UUID
 /**
  * Rich in-memory fake repository for unit tests, Compose previews, and offline UI development.
  */
-/** [settledExtra] adds that many settled threads, to see a long Settled shelf. */
-class FakeZloRepository(emptyInbox: Boolean = false, settledExtra: Int = 0) : ZloRepository, ConnectionStore, PairingService, DraftStore, MonitorPreferencesStore {
+/**
+ * [settledExtra] adds that many settled threads, to see a long Settled shelf. Without a [mission]
+ * it is a computer from before Mission Control.
+ */
+class FakeZloRepository(
+    emptyInbox: Boolean = false,
+    settledExtra: Int = 0,
+    mission: MissionMap? = null,
+    private val ledger: List<MissionLedgerRow> = emptyList(),
+) : ZloRepository, ConnectionStore, PairingService, DraftStore, MonitorPreferencesStore {
     private val now = System.currentTimeMillis()
 
     private val defaultEnv = SavedEnvironment(
@@ -531,6 +539,94 @@ class FakeZloRepository(emptyInbox: Boolean = false, settledExtra: Int = 0) : Zl
             .map { HistorySearchHit(threadId = it.threadId, title = it.displayTitle, profileId = it.profileId) }
         return Result.success(hits)
     }
+
+    /** Set to change what the mission says, as the computer would. */
+    val mission = MutableStateFlow(
+        MissionSnapshot(
+            environmentId = defaultEnv.environmentId,
+            support = if (mission == null) MissionSupport.UNSUPPORTED else MissionSupport.SUPPORTED,
+            map = mission,
+            fresh = true,
+        ),
+    )
+    override val missionState: StateFlow<MissionSnapshot> = this.mission.asStateFlow()
+    val nova = MutableStateFlow<NovaDirective?>(null)
+    override val novaDirective: StateFlow<NovaDirective?> = nova.asStateFlow()
+    override fun clearNovaDirective(id: Long) {
+        if (nova.value?.id == id) nova.value = null
+    }
+
+    /** What the app sent, in order. */
+    val missionChanges = mutableListOf<MissionChange>()
+    val missionStarts = mutableListOf<MissionStartRequest>()
+
+    override suspend fun refreshMission(): Result<MissionMap?> = Result.success(mission.value.map)
+
+    private fun editMap(edit: (MissionMap) -> MissionMap) {
+        mission.value = mission.value.copy(map = mission.value.map?.let(edit))
+    }
+
+    private fun editProjects(edit: (MapProject) -> MapProject?) = editMap { m ->
+        m.copy(profiles = m.profiles.map { p -> p.copy(projects = p.projects.mapNotNull(edit)) })
+    }
+
+    override suspend fun missionLedger(
+        environmentId: String,
+        profileId: String?,
+        query: String?,
+        cursor: String?,
+        limit: Int,
+    ): Result<MissionLedgerPage> {
+        val rows = ledger.filter { row ->
+            (profileId == null || row.profileId == profileId) &&
+                (query.isNullOrBlank() || row.title.contains(query.trim(), ignoreCase = true))
+        }
+        val from = cursor?.toIntOrNull() ?: 0
+        val to = minOf(from + limit, rows.size)
+        return Result.success(MissionLedgerPage(rows.subList(from, to), if (to < rows.size) "$to" else null, rows.size.toLong()))
+    }
+
+    override suspend fun changeMission(environmentId: String, change: MissionChange): Result<Unit> {
+        missionChanges += change
+        fun answered(match: (AttentionItem) -> Boolean) = editMap { it.copy(attention = it.attention.filterNot(match)) }
+        when (change) {
+            is MissionChange.MarkRead -> editProjects {
+                if (it.projectId != change.threadId) it
+                else it.copy(
+                    state = if (it.state == MapProjectState.COMPLETE_UNREAD) MapProjectState.COMPLETE_READ else it.state,
+                    earlier = emptyList(),
+                    tasks = it.tasks.map { t -> if (t.state == MapTaskState.NEW_RESULT) t.copy(state = MapTaskState.DONE) else t },
+                )
+            }
+            is MissionChange.Settle -> if (change.settle) editProjects { it.takeUnless { p -> p.projectId in change.threadIds } }
+            is MissionChange.Keep -> editProjects { if (it.projectId == change.threadId) it.copy(keep = change.keep) else it }
+            is MissionChange.Drop -> editMap { m ->
+                m.copy(profiles = m.profiles.map { p ->
+                    p.copy(dates = p.dates.filterNot { it.dateId == change.id }, holds = p.holds.filterNot { it.id == change.id })
+                })
+            }
+            is MissionChange.HoldWord -> editMap { m ->
+                m.copy(profiles = m.profiles.map { p ->
+                    if (p.profileId != change.profileId) p else p.copy(holds = p.holds + HeldWord("held-${p.holds.size}", change.text))
+                })
+            }
+            is AttentionReply.Gate -> answered { it.sourceRef == change.gateRef }
+            is AttentionReply.Answer -> answered { it.sourceRef == change.callId }
+            is AttentionReply.DeclineRequest -> answered { it.sourceRef == change.requestId }
+            is AttentionReply.RunCheck -> answered { it.threadId == change.threadId && it.kind == AttentionKind.CHECK_FAILED }
+            is AttentionReply.Continue -> answered { it.threadId == change.threadId && it.kind == AttentionKind.BROKEN }
+            is MissionChange.Seen, is MissionChange.Say -> Unit
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun startMission(environmentId: String, request: MissionStartRequest): Result<MissionStartResponse> {
+        missionStarts += request
+        return Result.success(MissionStartResponse("th-started", request.profileId))
+    }
+
+    override suspend fun novaThread(environmentId: String, place: GardenPlace): Result<MissionNovaThread> =
+        Result.success(MissionNovaThread("th-nova", "nova"))
 
     override suspend fun createProfileThread(
         profileId: String,

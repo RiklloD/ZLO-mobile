@@ -102,7 +102,8 @@ internal fun HostPill(container: AppContainer, onClick: () -> Unit) {
     ) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
         Spacer(Modifier.width(8.dp))
-        Column {
+        // The name gives way on a narrow phone, never the arrow.
+        Column(Modifier.weight(1f, fill = false)) {
             Text(
                 text = label ?: "No computer",
                 style = MaterialTheme.typography.labelLarge,

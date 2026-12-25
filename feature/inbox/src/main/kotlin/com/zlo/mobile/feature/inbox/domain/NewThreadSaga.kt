@@ -2,6 +2,8 @@ package com.zlo.mobile.feature.inbox.domain
 
 import com.zlo.mobile.core.model.ATTACHMENTS_ONLY_CONTENT
 import com.zlo.mobile.core.model.DraftStore
+import com.zlo.mobile.core.model.MissionStartRequest
+import com.zlo.mobile.core.model.MissionSupport
 import com.zlo.mobile.core.model.NewThreadDraft
 import com.zlo.mobile.core.model.ProductInboundAttachment
 import com.zlo.mobile.core.model.ThreadGoalSetRequest
@@ -12,6 +14,7 @@ import java.util.UUID
 enum class SagaStep(val label: String) {
     SAVE_DRAFT("Saving draft"),
     CREATE_THREAD("Creating thread"),
+    START_PROJECT("Starting project"),
     SET_ROUTE("Setting model"),
     CREATE_WORKTREE("Creating worktree"),
     SET_GOAL("Setting goal"),
@@ -32,6 +35,15 @@ sealed interface NewThreadSagaResult {
         val draft: NewThreadDraft,
     ) : NewThreadSagaResult
 }
+
+/**
+ * Mission Control starts a project in one call (thread, goal, what the profile knows, first
+ * words), under one id. It takes neither a model, a worktree nor files: a draft with any of
+ * those goes step by step, and the thread it makes is a project all the same.
+ */
+private fun NewThreadDraft.startsAsProject(attachments: List<ProductInboundAttachment>): Boolean =
+    createdThreadId == null && provider == null && model == null && effort == null && !useWorktree &&
+        attachments.isEmpty() && prompt.isNotBlank()
 
 /**
  * Creates a thread and sends its first prompt so that a failure part way through
@@ -68,6 +80,27 @@ class NewThreadSaga(
         try {
             onStep(step)
             drafts.saveDraft(draft)
+
+            val mission = repository.missionState.value
+            val computer = mission.environmentId
+            if (mission.support == MissionSupport.SUPPORTED && computer != null && draft.startsAsProject(attachments)) {
+                step = SagaStep.START_PROJECT
+                onStep(step)
+                val started = repository.startMission(
+                    computer,
+                    MissionStartRequest(
+                        profileId = draft.profileId,
+                        prompt = draft.prompt.trim(),
+                        goal = draft.goalObjective.trim().ifEmpty { null },
+                        clientActionId = draft.clientActionId,
+                    ),
+                ).getOrThrow()
+                val threadId = started.threadId ?: error(started.confirmationReason ?: "The computer didn't start it")
+                step = SagaStep.CLEAR_DRAFT
+                onStep(step)
+                drafts.clearDraft()
+                return NewThreadSagaResult.Success(threadId)
+            }
 
             step = SagaStep.CREATE_THREAD
 

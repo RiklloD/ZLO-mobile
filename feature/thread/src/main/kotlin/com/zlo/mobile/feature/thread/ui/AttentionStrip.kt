@@ -74,6 +74,7 @@ internal fun AttentionStrip(
     onAnswerRequest: (AgentRequestItem, String?, Boolean) -> Unit,
     onRunCheck: () -> Unit,
     onStopRetrying: () -> Unit,
+    onAnswerOnDesk: (() -> Unit)? = null,
 ) {
     if (gate == null && requests.isEmpty() && goal == null) return
     Column(
@@ -85,7 +86,7 @@ internal fun AttentionStrip(
             .animateContentSize(tween(160)),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        gate?.let { GateCard(it, busy = "gate" in busyActions, onResolve = onResolveGate) }
+        gate?.let { GateCard(it, busy = "gate" in busyActions, onResolve = onResolveGate, onAnswerOnDesk) }
         requests.forEach { req ->
             AgentRequestCard(req, busy = "request:${req.id}" in busyActions, onAnswer = onAnswerRequest)
         }
@@ -138,6 +139,7 @@ private fun GateCard(
     gate: GatePromptView,
     busy: Boolean,
     onResolve: (GatePromptView, GateResolution, Boolean, String?) -> Unit,
+    onAnswerOnDesk: (() -> Unit)?,
 ) {
     val colors = ZloTheme.colors
     val question = gate.gateKind.equals("question", ignoreCase = true)
@@ -169,6 +171,10 @@ private fun GateCard(
             }
         }
         if (question) {
+            if (onAnswerOnDesk != null) {
+                ZloSecondaryButton("Answer on the Desk", onAnswerOnDesk, Modifier.fillMaxWidth())
+                return@AttentionCard
+            }
             Text("Open this thread on your computer to answer.", style = MaterialTheme.typography.bodyMedium,
                 color = colors.textSecondary)
             return@AttentionCard

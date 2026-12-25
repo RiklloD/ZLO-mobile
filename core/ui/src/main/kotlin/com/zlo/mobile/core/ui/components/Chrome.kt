@@ -9,16 +9,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,18 +87,31 @@ fun ZloListRow(
 }
 
 enum class ZloTab(val label: String, val outline: ImageVector, val filled: ImageVector) {
+    Garden("Garden", Icons.Outlined.Spa, Icons.Rounded.Spa),
+    Desk("Desk", Icons.Outlined.NotificationsNone, Icons.Rounded.Notifications),
+    History("History", Icons.Outlined.History, Icons.Rounded.History),
     Inbox("Inbox", Icons.Outlined.Inbox, Icons.Rounded.Inbox),
     Profiles("Profiles", Icons.Outlined.Folder, Icons.Rounded.Folder),
     Computers("Computers", Icons.Outlined.Computer, Icons.Rounded.Computer),
+    ;
+
+    companion object {
+        /** Where the computer has Mission Control. */
+        val mission = listOf(Garden, Desk, History, Computers)
+
+        /** Where it runs a ZLO from before it. */
+        val classic = listOf(Inbox, Profiles, Computers)
+    }
 }
 
+/** [waiting] is how many decisions stand on the Desk. */
 @Composable
-fun ZloBottomBar(selected: ZloTab, onSelect: (ZloTab) -> Unit) {
+fun ZloBottomBar(selected: ZloTab, tabs: List<ZloTab> = ZloTab.mission, waiting: Int = 0, onSelect: (ZloTab) -> Unit) {
     val c = ZloTheme.colors
     Column(Modifier.background(c.shell).navigationBarsPadding()) {
         HorizontalDivider(thickness = ZloTheme.hairline, color = c.borderStrong)
         Row(Modifier.fillMaxWidth().selectableGroup()) {
-            for (tab in ZloTab.entries) {
+            for (tab in tabs) {
                 val active = tab == selected
                 val ink = if (active) c.textPrimary else c.textSecondary
                 Column(
@@ -100,8 +120,16 @@ fun ZloBottomBar(selected: ZloTab, onSelect: (ZloTab) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(Space.xs, Alignment.CenterVertically),
                 ) {
-                    Icon(if (active) tab.filled else tab.outline, null, Modifier.size(22.dp), tint = ink)
-                    Text(tab.label, color = ink, style = MaterialTheme.typography.labelMedium)
+                    val count = if (tab == ZloTab.Desk) waiting else 0
+                    BadgedBox(
+                        badge = {
+                            if (count > 0) Badge(containerColor = c.statusNeedsInput, contentColor = c.surfaceCanvas) {
+                                Text(if (count > 99) "99+" else "$count",
+                                    Modifier.semantics { contentDescription = "$count waiting on you" })
+                            }
+                        },
+                    ) { Icon(if (active) tab.filled else tab.outline, null, Modifier.size(22.dp), tint = ink) }
+                    Text(tab.label, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

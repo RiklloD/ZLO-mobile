@@ -6,7 +6,9 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zlo.mobile.core.model.AppContainer
+import com.zlo.mobile.core.model.AttentionKind
 import com.zlo.mobile.core.model.ThreadMoves
+import com.zlo.mobile.core.model.isAnswerable
 import com.zlo.mobile.feature.thread.ui.MovedNotice
 import com.zlo.mobile.feature.thread.ui.ThreadScreenContent
 
@@ -19,6 +21,10 @@ fun ThreadScreen(
     onOpenInspector: (String) -> Unit,
     /** Opens a thread on another saved computer: `(environmentId, threadId)`. */
     onOpenOnComputer: (String, String) -> Unit = { _, _ -> },
+    /** Leads to the Desk, where a plain question can be answered. */
+    onOpenDesk: (() -> Unit)? = null,
+    /** What it is called whatever its thread says: Nova's conversation is Nova. */
+    name: String? = null,
 ) {
     val vm: ThreadViewModel = viewModel(
         key = "thread:$threadId",
@@ -44,10 +50,13 @@ fun ThreadScreen(
             },
         )
     }
+    val mission by container.repository.missionState.collectAsStateWithLifecycle()
+    val onDesk = mission.map?.attention.orEmpty().any { it.threadId == threadId && it.kind == AttentionKind.QUESTION && it.isAnswerable }
     ThreadScreenContent(
         vm = vm,
-        state = state,
+        state = if (name == null) state else state.copy(data = state.data.copy(title = name)),
         moved = moved,
+        onAnswerOnDesk = onOpenDesk.takeIf { onDesk },
         onBack = onBack,
         onOpenThread = onOpenThread,
         onOpenInspector = onOpenInspector,

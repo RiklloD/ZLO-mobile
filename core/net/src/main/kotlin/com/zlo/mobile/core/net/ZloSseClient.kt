@@ -6,6 +6,7 @@ import com.zlo.mobile.core.model.GateDetailItem
 import com.zlo.mobile.core.model.GatePromptView
 import com.zlo.mobile.core.model.InboxChangedEvent
 import com.zlo.mobile.core.model.InboxStreamEvent
+import com.zlo.mobile.core.model.MissionHintEvent
 import com.zlo.mobile.core.model.ProgressUpdateView
 import com.zlo.mobile.core.model.StreamStatus
 import com.zlo.mobile.core.model.SubmitAck
@@ -85,13 +86,28 @@ class ZloSseClient(
         }
 
     fun inboxEvents(target: ApiTarget, lane: StreamLane): Flow<InboxStreamEvent> =
+        hintEvents(target, ZloApiClient.v2("inbox", "events"), lane, ::decodeInboxEvent)
+
+    /**
+     * Mission Control's hints. They come from the same small per-user pool of streams as the
+     * inbox's, and tell of everything those do, so a lane carries one or the other.
+     */
+    fun missionEvents(target: ApiTarget, lane: StreamLane): Flow<InboxStreamEvent> =
+        hintEvents(target, ZloApiClient.v2("mission", "events"), lane, ::decodeMissionEvent)
+
+    private fun hintEvents(
+        target: ApiTarget,
+        segments: List<String>,
+        lane: StreamLane,
+        decode: (SseEvent) -> Decoded<InboxStreamEvent>,
+    ): Flow<InboxStreamEvent> =
         flow {
             loop(
                 target = target,
-                segments = ZloApiClient.v2("inbox", "events"),
+                segments = segments,
                 lane = lane,
                 inbox = true,
-                decode = ::decodeInboxEvent,
+                decode = decode,
             ).collect { signal ->
                 when (signal) {
                     is Signal.Status -> emit(
@@ -394,6 +410,14 @@ class ZloSseClient(
                 ?: return Decoded(null, null)
             if (changed.kind.isNotEmpty() && changed.kind != "inbox_changed") return Decoded(null, null)
             return Decoded(null, InboxStreamEvent.Changed(changed.threadIds))
+        }
+
+        internal fun decodeMissionEvent(event: SseEvent): Decoded<InboxStreamEvent> {
+            val obj = parseObject(event.data) ?: return Decoded(null, null)
+            if ("revision" !in obj) return Decoded(null, null)
+            val hint = runCatching { json.decodeFromJsonElement(MissionHintEvent.serializer(), obj) }.getOrNull()
+                ?: return Decoded(null, null)
+            return Decoded(null, InboxStreamEvent.Changed(hint.threadIds, hint))
         }
 
         private fun parseObject(data: String): JsonObject? =

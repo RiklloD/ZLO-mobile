@@ -26,6 +26,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -87,6 +89,7 @@ internal fun InboxHome(
     onOpenHostSwitcher: () -> Unit,
     onOpenMonitorSettings: () -> Unit,
     onNewThread: (String?) -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     val vm: InboxHomeViewModel = viewModel { InboxHomeViewModel(container) }
     val shelves by vm.shelves.collectAsStateWithLifecycle()
@@ -139,6 +142,7 @@ internal fun InboxHome(
                 onOpenHostSwitcher = onOpenHostSwitcher,
                 onOpenSearch = onOpenSearch,
                 onOpenMonitorSettings = onOpenMonitorSettings,
+                onBack = onBack,
             )
             ShelfHeading(shelf, shelves, vm::setProfileFilter)
             if (failed) RefreshError { vm.refresh() }
@@ -265,14 +269,26 @@ internal fun InboxTopBar(
     onOpenHostSwitcher: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenMonitorSettings: (() -> Unit)?,
+    onOpenThreads: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
+            .padding(start = if (onBack == null) 14.dp else 4.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = ZloTheme.colors.textPrimary)
+            }
+        }
         Box(Modifier.weight(1f)) { HostPill(container, onOpenHostSwitcher) }
+        if (onOpenThreads != null) {
+            IconButton(onClick = onOpenThreads) {
+                Icon(Icons.Outlined.Forum, contentDescription = "All conversations", tint = ZloTheme.colors.textSecondary)
+            }
+        }
         IconButton(onClick = onOpenSearch) {
             Icon(Icons.Rounded.Search, contentDescription = "Search & archive", tint = ZloTheme.colors.textSecondary)
         }

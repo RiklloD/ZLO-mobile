@@ -342,7 +342,8 @@ sealed interface InboxStreamEvent {
         val reason: String? = null,
     ) : InboxStreamEvent
 
-    data class Changed(val threadIds: List<String>) : InboxStreamEvent
+    /** [mission] is what Mission Control's stream said, where that is the one that is read. */
+    data class Changed(val threadIds: List<String>, val mission: MissionHintEvent? = null) : InboxStreamEvent
     data object Unsupported : InboxStreamEvent
     data class Closed(val reason: String) : InboxStreamEvent
 }

@@ -23,6 +23,14 @@ touch feedback and haptics on a phone. Relative times and animation frames can v
 
 Each name below is a PNG stem in `build/screens/`.
 
+`MissionScreens` press the real controls through the app's root and check what is sent.
+Run both classes with `--tests '*Screens'`, or only those with `--tests '*MissionScreens'`.
+
+- Garden — `garden`, `garden-light`, `garden-small` (320 dp, type at 130 %), `garden-loading`, `garden-offline`, `garden-stale`, `garden-empty`
+- Desk — `desk`, `desk-light`, `desk-small`, `desk-below`, `desk-answered`, `desk-own-words`
+- Project and profile — `project-working`, `project-done`, `project-goes-on`, `project-settled`, `planet`, `planet-below`, `planet-start`
+- History and Nova — `history`, `history-search`, `nova-proposes`, `nova-conversation`
+- Computers from before Mission Control — `older-computer`, `switched-to-older`; every `inbox*` and `profile*` scene below
 - Pairing and hosts — `connect`, `connect-progress`, `computers`, `devices`, `monitor-settings`
 - Home — `inbox`, `inbox-light`, `inbox-empty`, `profiles`, `profile-detail`, `search`
 - Shelves — `inbox-working-open`, `inbox-working`, `inbox-snoozed`, `inbox-settled`, `inbox-settled-long`
@@ -32,7 +40,7 @@ Each name below is a PNG stem in `build/screens/`.
 - Inspector — `inspector-subagents`, `inspector-queue`, `inspector-git`
 - Components — `gallery`, `gallery-sheet`
 
-Add a test to `app/src/screens/kotlin/Screens.kt`. Use a fresh fake container per test,
+Add a test to `app/src/screens/kotlin/Screens.kt`, or to `MissionScreens.kt` for the garden. Use a fresh fake container per test,
 call the production entry point and drive actions through Compose semantics in `interact`.
 Use `settle()` between navigation and the next interaction. Extend `FakeZloRepository`
 with synthetic data for new states. The scene name becomes the filename.
@@ -42,6 +50,22 @@ with synthetic data for new states. The scene name becomes the filename.
     DevicesScreen(container) {}
 }
 ```
+
+## Mission Control on a phone
+
+The rules follow the desktop's garden (`tools/ironclaw_blood/app/mission` in ZLO). The logic is in
+`feature/inbox/.../mission/Garden.kt`, without Compose and tested by itself.
+
+- Four places — Garden, Desk, History, Computers. A computer without `/mission/map` (404) keeps Inbox, Profiles, Computers.
+- A planet is a profile. The moons on its ring are its projects; each notch outside is a project settled in the last 14 days, today's at the top.
+- Signs, strongest first — asks (ember, ringed), broken (red cross), news (filled), working (amber arc), still (hollow). Each has a shape of its own and is said in words beside it.
+- A project says one thing — what it asks, else what it does, else what came of it.
+- Planets keep the computer's order. Only profiles without projects move, to Quiet.
+- Answers — on an approval, sign-in, secret or link every answer has the same weight and nothing is suggested. Only a question, failed check or stopped turn shows a recommendation. The request is shown in full, or its conversation is where it is answered.
+- An answer is out of sight at once and comes back with the reason if it didn't get through. A map kept from before can be read, not answered.
+- Every change names the computer it was made on. If another one is active by then it is refused, not sent.
+- Nova never moves the person. A proposal waits for Start. If a new project appears in that profile with the same goal, the phone offers to open it. Other navigation suggestions appear only in her conversation.
+- One hint stream. `/mission/events` replaces `/inbox/events` where there is one: both draw on the same three streams per person, and the desktop app holds two.
 
 ## Tokens
 
@@ -75,7 +99,8 @@ Use the status *Bg washes as supplied. Primary buttons use a textPrimary fill an
 Import from `com.zlo.mobile.core.ui.components`.
 
 - ZloTopBar — one screen title with optional back and trailing actions.
-- ZloBottomBar — top-level destinations only, selected by ZloTab.
+- ZloBottomBar — top-level destinations only, `ZloTab.mission` or `ZloTab.classic`, with the Desk's count.
+- Planet, SignMark, Standing, NovaBar, AttentionCard — Mission Control's own, in `feature/inbox/.../mission`.
 - ZloSectionHeader — quiet group heading and optional action.
 - ZloListRow — title, subtitle, optional identity and trailing status or action.
 - ZloCard — group related rows with one outline.

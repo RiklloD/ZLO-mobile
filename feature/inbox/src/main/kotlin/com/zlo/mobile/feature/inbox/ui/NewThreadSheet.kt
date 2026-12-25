@@ -103,11 +103,12 @@ import kotlinx.coroutines.withContext
 internal fun NewThreadSheet(
     container: AppContainer,
     initialProfileId: String?,
+    initialPrompt: String?,
     onDismiss: () -> Unit,
     onThreadCreated: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val controller = remember(container) { NewThreadController(container, scope, initialProfileId) }
+    val controller = remember(container) { NewThreadController(container, scope, initialProfileId, initialPrompt) }
     LaunchedEffect(controller) { controller.start() }
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
@@ -202,7 +203,7 @@ private fun Composer(
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "New thread",
+                    if (controller.isProject) "New project" else "New thread",
                     style = MaterialTheme.typography.titleLarge,
                     color = c.textPrimary,
                     modifier = Modifier.weight(1f),

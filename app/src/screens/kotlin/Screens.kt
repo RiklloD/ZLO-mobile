@@ -541,7 +541,7 @@ class Screens {
                 ZloSkeletonLine(Modifier.fillMaxWidth(.68f))
                 ZloEmptyState("No pinned threads", "Pin a thread to keep it here.")
             }
-            ZloBottomBar(ZloTab.Inbox) {}
+            ZloBottomBar(ZloTab.Garden, waiting = 2) {}
         }
     }
 }

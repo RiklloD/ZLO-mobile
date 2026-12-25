@@ -2,6 +2,8 @@ package com.zlo.mobile.core.net
 
 import com.zlo.mobile.core.model.ATTACHMENTS_ONLY_CONTENT
 import com.zlo.mobile.core.model.AgentRequestItem
+import com.zlo.mobile.core.model.AttentionKind
+import com.zlo.mobile.core.model.AttentionReply
 import com.zlo.mobile.core.model.CommandListResponse
 import com.zlo.mobile.core.model.CommandOutcomeResponse
 import com.zlo.mobile.core.model.DeviceListResponse
@@ -17,6 +19,12 @@ import com.zlo.mobile.core.model.HistorySearchHit
 import com.zlo.mobile.core.model.HistorySearchResponse
 import com.zlo.mobile.core.model.InboxAction
 import com.zlo.mobile.core.model.InboxListResponse
+import com.zlo.mobile.core.model.GardenPlace
+import com.zlo.mobile.core.model.MissionLedgerPage
+import com.zlo.mobile.core.model.MissionMap
+import com.zlo.mobile.core.model.MissionNovaThread
+import com.zlo.mobile.core.model.MissionStartRequest
+import com.zlo.mobile.core.model.MissionStartResponse
 import com.zlo.mobile.core.model.OffloadResponse
 import com.zlo.mobile.core.model.PairClient
 import com.zlo.mobile.core.model.PairedDevice
@@ -50,6 +58,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -236,6 +245,91 @@ class ZloApiClient(
             }
         }
         return decode(HistorySearchResponse.serializer(), obj).allHits
+    }
+
+    // ---------------------------------------------------------------- mission control
+
+    /** The map: its raw JSON (for the on-disk cache) and its decoded form. */
+    class MissionRead(val raw: String, val map: MissionMap)
+
+    /** Throws [ZloError.NotFound] on a computer from before Mission Control. */
+    suspend fun missionMap(t: ApiTarget): MissionRead {
+        val element = callElement(t, "GET", v2("mission", "map"))
+        return MissionRead(element.toString(), decode(MissionMap.serializer(), element))
+    }
+
+    suspend fun missionLedger(t: ApiTarget, profileId: String?, query: String?, cursor: String?, limit: Int): MissionLedgerPage =
+        call(
+            t,
+            "GET",
+            v2("mission", "ledger"),
+            query = listOf("profile_id" to profileId, "query" to query?.trim()?.ifEmpty { null }, "cursor" to cursor, "limit" to limit.toString()),
+            deserializer = MissionLedgerPage.serializer(),
+        )
+
+    suspend fun missionSeen(t: ApiTarget, kind: AttentionKind, sourceRef: String) = missionPost(t, "attention", "mark") {
+        put("kind", json.encodeToJsonElement(AttentionKind.serializer(), kind))
+        put("source_ref", sourceRef)
+        put("action", "seen")
+    }
+
+    suspend fun missionRead(t: ApiTarget, threadId: String) = missionPost(t, "projects", "read") { put("thread_id", threadId) }
+
+    suspend fun missionSettle(t: ApiTarget, threadIds: List<String>, settle: Boolean) = missionPost(t, "projects", "settle") {
+        put("thread_ids", buildJsonArray { threadIds.forEach { add(JsonPrimitive(it)) } })
+        put("settle", settle)
+    }
+
+    suspend fun missionHoldWord(t: ApiTarget, profileId: String, text: String) = missionPost(t, "keep") {
+        put("action", "rule")
+        put("profile_id", profileId)
+        put("text", text)
+    }
+
+    suspend fun missionDrop(t: ApiTarget, id: String) = missionPost(t, "keep") {
+        put("action", "drop")
+        put("id", id)
+    }
+
+    suspend fun missionStart(t: ApiTarget, request: MissionStartRequest): MissionStartResponse =
+        call(t, "POST", v2("mission", "start"), body = json.encodeToJsonElement(MissionStartRequest.serializer(), request),
+            deserializer = MissionStartResponse.serializer())
+
+    suspend fun missionNovaThread(t: ApiTarget, place: GardenPlace): MissionNovaThread =
+        call(
+            t,
+            "POST",
+            v2("mission", "nova", "thread"),
+            body = buildJsonObject {
+                put("from", buildJsonObject {
+                    place.profileId?.let { put("profile_id", it) }
+                    place.threadId?.let { put("thread_id", it) }
+                })
+            },
+            deserializer = MissionNovaThread.serializer(),
+        )
+
+    /** Answers a question gate with one value: a pick (or words in its place), or free text. */
+    suspend fun answerQuestion(t: ApiTarget, reply: AttentionReply.Answer) {
+        callElement(
+            t,
+            "POST",
+            v2("threads", reply.threadId, "runs", reply.runId, "gates", reply.gateRef, "resolve"),
+            body = buildJsonObject {
+                put("client_action_id", newClientActionId())
+                put("resolution", "answered")
+                put("answer", buildJsonObject {
+                    put("values", buildJsonObject {
+                        val value = JsonPrimitive(reply.value)
+                        put(reply.fieldId, if (reply.asChoice) buildJsonArray { add(value) } else value)
+                    })
+                })
+            },
+        )
+    }
+
+    private suspend fun missionPost(t: ApiTarget, vararg path: String, body: JsonObjectBuilder.() -> Unit) {
+        callElement(t, "POST", v2("mission", *path), body = buildJsonObject(body))
     }
 
     // ---------------------------------------------------------------- threads & messaging

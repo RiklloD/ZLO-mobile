@@ -1,6 +1,15 @@
 # ZLO Mobile
 
-Android app for [ZLO](https://github.com/RiklloD/ZLO): watch and start threads on your computers from your phone, over Tailscale.
+Android app for [ZLO](https://github.com/RiklloD/ZLO): your computers' Mission Control on your phone, over Tailscale.
+
+- **Garden** — every profile as a planet, with the projects that grow on it and what each one is doing. Open a project for its plan, results and tasks, and go on with it from there.
+- **Desk** — what waits on you, with the answers, then new results, the days ahead and what is at work.
+- **History** — results and settled work by day, with search. Settled work can come back to the garden.
+- **Computers** — the computers this phone is paired with.
+
+Ask Nova or start a project from the garden or from a profile. Every conversation, with snoozing, model choice, queue, Git and moving to another computer, is behind the conversations button at the top. Background alerts are behind the monitor button.
+
+A computer whose ZLO is from before Mission Control keeps the inbox and profiles it had.
 
 ## Install
 

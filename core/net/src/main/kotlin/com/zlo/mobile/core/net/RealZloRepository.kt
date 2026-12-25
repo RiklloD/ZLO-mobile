@@ -1,10 +1,12 @@
 package com.zlo.mobile.core.net
 
 import com.zlo.mobile.core.model.AgentRequestItem
+import com.zlo.mobile.core.model.AttentionReply
 import com.zlo.mobile.core.model.CommandListResponse
 import com.zlo.mobile.core.model.CommandOutcomeResponse
 import com.zlo.mobile.core.model.ConnectionStatus
 import com.zlo.mobile.core.model.ForkResponse
+import com.zlo.mobile.core.model.GardenPlace
 import com.zlo.mobile.core.model.GateResolution
 import com.zlo.mobile.core.model.GitChangeResult
 import com.zlo.mobile.core.model.GitDiffScope
@@ -14,6 +16,18 @@ import com.zlo.mobile.core.model.HistorySearchHit
 import com.zlo.mobile.core.model.InboxAction
 import com.zlo.mobile.core.model.InboxListResponse
 import com.zlo.mobile.core.model.InboxStreamEvent
+import com.zlo.mobile.core.model.LandedDelivery
+import com.zlo.mobile.core.model.MissionChange
+import com.zlo.mobile.core.model.MissionHintEvent
+import com.zlo.mobile.core.model.MissionHintKind
+import com.zlo.mobile.core.model.MissionLedgerPage
+import com.zlo.mobile.core.model.MissionMap
+import com.zlo.mobile.core.model.MissionNovaThread
+import com.zlo.mobile.core.model.MissionSnapshot
+import com.zlo.mobile.core.model.MissionStartRequest
+import com.zlo.mobile.core.model.MissionStartResponse
+import com.zlo.mobile.core.model.MissionSupport
+import com.zlo.mobile.core.model.NovaDirective
 import com.zlo.mobile.core.model.OffloadResponse
 import com.zlo.mobile.core.model.PeerLinkSummary
 import com.zlo.mobile.core.model.ProductInboundAttachment
@@ -43,6 +57,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -54,6 +69,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -129,6 +145,27 @@ class RealZloRepository(
             true
         }
 
+    // Mission Control's state stands before `init`, whose first reads already fill it.
+    private val _missionState = MutableStateFlow(MissionSnapshot(environmentId = store.activeEnvironmentId.value))
+    override val missionState: StateFlow<MissionSnapshot> = _missionState.asStateFlow()
+
+    private val _novaDirective = MutableStateFlow<NovaDirective?>(null)
+    override val novaDirective: StateFlow<NovaDirective?> = _novaDirective.asStateFlow()
+    private val directiveIds = AtomicLong(0)
+
+    /** Ordered like the inbox (same lock): a map read before an answer cannot bring its question back. */
+    private var missionTickets = 0L
+    private var missionApplied = 0L
+
+    /** The last revision the stream or a read told of; 0 when nothing is known to follow on. */
+    private var missionRevision = 0L
+
+    /** The hub reads the inbox's own stream now: an older computer, or one that has not answered yet. */
+    @Volatile private var hubReadsInbox = false
+
+    /** A computer without Mission Control is asked again on each connect: it may have been updated. */
+    private val askMissionAgain = AtomicBoolean(false)
+
     init {
         scope.launch { loadCacheAndRefresh(store.activeEnvironmentId.value) }
         scope.launch {
@@ -137,6 +174,8 @@ class RealZloRepository(
         scope.launch {
             for (request in refreshRequests) {
                 refreshInbox()
+                val again = askMissionAgain.getAndSet(false)
+                if (again || _missionState.value.support != MissionSupport.UNSUPPORTED) refreshMission()
                 if (_inboxState.value.rows.any { it.isNeedsInput } || _pendingAgentRequests.value.isNotEmpty()) {
                     refreshAgentRequests()
                 }
@@ -151,13 +190,17 @@ class RealZloRepository(
             _cachedInboxLoaded.value = true
             return
         }
+        inboxCache.readMission(envId)?.let { showKeptMission(envId, it) }
         inboxCache.read(envId)?.let { cached ->
             synchronized(inboxLock) {
                 if (!serverAnswered && store.activeEnvironmentId.value == envId) _inboxState.value = cached
             }
         }
         _cachedInboxLoaded.value = true
-        refreshInbox()
+        coroutineScope {
+            launch { refreshMission() }
+            refreshInbox()
+        }
     }
 
     private suspend fun onActiveEnvironmentChanged(envId: String?) {
@@ -171,9 +214,153 @@ class RealZloRepository(
             inboxEtag = null
             inboxApplied = inboxTickets
             _inboxState.value = InboxListResponse()
+            missionApplied = missionTickets
+            missionRevision = 0L
+            _missionState.value = MissionSnapshot(environmentId = envId)
         }
+        _novaDirective.value = null
         _pendingAgentRequests.value = emptyList()
         loadCacheAndRefresh(envId)
+    }
+
+    // ------------------------------------------------------------------ mission control
+
+    override fun clearNovaDirective(id: Long) {
+        _novaDirective.update { if (it?.id == id) null else it }
+    }
+
+    private fun showKeptMission(environmentId: String, map: MissionMap) = synchronized(inboxLock) {
+        val held = _missionState.value
+        if (store.activeEnvironmentId.value == environmentId && held.support == MissionSupport.UNKNOWN) {
+            _missionState.value = MissionSnapshot(environmentId, MissionSupport.SUPPORTED, map)
+        }
+    }
+
+    /** Null [map]: the computer answered that it has none. */
+    private fun applyMission(ticket: Long, environmentId: String, map: MissionMap?): Boolean = synchronized(inboxLock) {
+        if (store.activeEnvironmentId.value != environmentId || ticket <= missionApplied) return false
+        missionApplied = ticket
+        if (map != null) {
+            missionRevision = maxOf(missionRevision, map.revision)
+            val before = _missionState.value.map
+            if (before != null) _novaDirective.update { cue ->
+                if (cue?.environmentId == environmentId) cue.reconcile(before, map) else cue
+            }
+        }
+        _missionState.value = MissionSnapshot(
+            environmentId = environmentId,
+            support = if (map == null) MissionSupport.UNSUPPORTED else MissionSupport.SUPPORTED,
+            map = map,
+            fresh = true,
+        )
+        // The hub may have settled for the inbox's stream before the computer said it has this one.
+        if (map != null && hubReadsInbox) inboxLane.stop()
+        true
+    }
+
+    override suspend fun refreshMission(): Result<MissionMap?> {
+        val asked = store.activeEnvironmentId.value
+        return connection.call { r ->
+            val ticket = synchronized(inboxLock) { ++missionTickets }
+            val environmentId = r.environment.environmentId
+            val read = try {
+                api.missionMap(r.target)
+            } catch (_: ZloError.NotFound) {
+                null
+            }
+            if (applyMission(ticket, environmentId, read?.map)) inboxCache.writeMission(environmentId, read?.raw)
+            read?.map
+        }.onFailure { e ->
+            synchronized(inboxLock) {
+                if (store.activeEnvironmentId.value == asked) {
+                    // What is shown may be out of date by now: it stays to be read, not to be answered.
+                    val lost = e is ZloError.Unreachable || e is ZloError.Unauthorized
+                    _missionState.update { it.copy(environmentId = asked, fresh = it.fresh && !lost, error = e.message) }
+                }
+            }
+        }
+    }
+
+    /** Runs [block] on [environmentId] and nowhere else. */
+    private suspend fun <T> on(environmentId: String, block: suspend (ActiveConnection.Resolved) -> T): Result<T> =
+        connection.call { r ->
+            if (r.environment.environmentId != environmentId) {
+                throw ZloError.Refused("computer_changed", "This belongs to another computer, so nothing was sent.")
+            }
+            block(r)
+        }
+
+    override suspend fun missionLedger(
+        environmentId: String,
+        profileId: String?,
+        query: String?,
+        cursor: String?,
+        limit: Int,
+    ): Result<MissionLedgerPage> = on(environmentId) { api.missionLedger(it.target, profileId, query, cursor, limit) }
+
+    override suspend fun changeMission(environmentId: String, change: MissionChange): Result<Unit> {
+        val result = on(environmentId) { r -> send(r, change) }
+        if (result.isSuccess && change !is MissionChange.Seen) {
+            synchronized(inboxLock) { missionApplied = maxOf(missionApplied, missionTickets) }
+            refreshMission()
+            requestInboxRefresh()
+        }
+        return result
+    }
+
+    private suspend fun send(r: ActiveConnection.Resolved, change: MissionChange) {
+        val t = r.target
+        when (change) {
+            is MissionChange.MarkRead -> api.missionRead(t, change.threadId)
+            is MissionChange.Settle -> api.missionSettle(t, change.threadIds, change.settle)
+            is MissionChange.Keep ->
+                applyInbox(r, api.mutateInbox(t, change.threadId, if (change.keep) InboxAction.PIN else InboxAction.UNPIN, null))
+            is MissionChange.Seen -> api.missionSeen(t, change.kind, change.sourceRef)
+            is MissionChange.HoldWord -> api.missionHoldWord(t, change.profileId, change.text)
+            is MissionChange.Drop -> api.missionDrop(t, change.id)
+            is MissionChange.Say -> say(r, change.threadId, change.text, change.clientActionId)
+            is AttentionReply.Gate -> api.resolveGate(
+                t, change.threadId, change.runId, change.gateRef,
+                if (change.approve) GateResolution.APPROVED else GateResolution.DECLINED, change.always, null,
+            )
+            is AttentionReply.Answer -> api.answerQuestion(t, change)
+            is AttentionReply.DeclineRequest -> {
+                api.answerAgentRequest(t, change.requestId, "secret", null, approve = false)
+                _pendingAgentRequests.update { all -> all.filterNot { it.id == change.requestId } }
+            }
+            is AttentionReply.RunCheck ->
+                api.setGoal(t, ThreadGoalSetRequest(change.threadId, checkAction = "run_now", checkRevision = change.revision))
+            is AttentionReply.Continue -> when (val run = change.runId) {
+                null -> say(r, change.threadId, CONTINUE_WORDS, ZloApiClient.newClientActionId())
+                else -> api.retryRun(t, change.threadId, run)
+            }
+        }
+    }
+
+    private suspend fun say(r: ActiveConnection.Resolved, threadId: String, text: String, clientActionId: String) {
+        val ack = api.sendMessage(r.target, connection.sessionChannel(r), threadId, text, emptyList(), clientActionId)
+        if (ack.landed() == LandedDelivery.REFUSED) {
+            throw ZloError.Refused("busy", ack.notice?.takeIf { it.isNotBlank() } ?: "It is busy and didn't take the message.")
+        }
+    }
+
+    override suspend fun startMission(environmentId: String, request: MissionStartRequest): Result<MissionStartResponse> =
+        on(environmentId) { api.missionStart(it.target, request) }.onSuccess { requestInboxRefresh() }
+
+    override suspend fun novaThread(environmentId: String, place: GardenPlace): Result<MissionNovaThread> =
+        on(environmentId) { api.missionNovaThread(it.target, place) }
+
+    /** Takes in one hint; true when the map and the inbox have to be read again. */
+    private fun heard(environmentId: String, hint: MissionHintEvent): Boolean {
+        val stale = synchronized(inboxLock) {
+            if (store.activeEnvironmentId.value != environmentId) return false
+            val skipped = hint.skips(missionRevision)
+            missionRevision = maxOf(missionRevision, hint.revision)
+            _missionState.update { s -> s.copy(map = s.map?.withVerbs(hint.verbs)) }
+            skipped
+        }
+        hint.present?.let { _novaDirective.value = NovaDirective(directiveIds.incrementAndGet(), environmentId, it) }
+        return stale || (hint.kind != MissionHintKind.ACTIVITY && hint.kind != MissionHintKind.PRESENT)
     }
 
     // ------------------------------------------------------------------ thread move
@@ -494,6 +681,9 @@ class RealZloRepository(
         }
     }
 
+    private fun hasMission() = _missionState.value.support == MissionSupport.SUPPORTED
+
+    /** Mission Control's stream where the computer has one, else the inbox's: one lane, never both. */
     private suspend fun runInboxHub(h: InboxHub) {
         try {
             var resolveAttempt = 0
@@ -527,14 +717,30 @@ class RealZloRepository(
                 }
                 resolveAttempt = 0
                 var terminal: InboxStreamEvent? = null
-                sse.inboxEvents(resolved.target, inboxLane).collect { event ->
+                if (_missionState.value.support == MissionSupport.UNKNOWN) refreshMission()
+                hubReadsInbox = true
+                val mission = hasMission()
+                hubReadsInbox = !mission
+                val stream = if (mission) sse.missionEvents(resolved.target, inboxLane) else sse.inboxEvents(resolved.target, inboxLane)
+                stream.collect { event ->
                     when (event) {
                         is InboxStreamEvent.StatusChanged -> {
                             onStreamStatus(resolved, event.status, event.attempt, event.delaySeconds, event.reason)
-                            if (event.status == StreamStatus.LIVE) requestInboxRefresh()
+                            if (event.status == StreamStatus.LIVE) {
+                                // Hints have no replay: whatever came while nobody listened is read.
+                                synchronized(inboxLock) { missionRevision = 0L }
+                                askMissionAgain.set(true)
+                                requestInboxRefresh()
+                            }
+                            // Every stream is taken by other apps: read at each try instead.
+                            if (event.status == StreamStatus.POLLING_FALLBACK) requestInboxRefresh()
                             if (event.status == StreamStatus.CLOSED) return@collect
                         }
-                        is InboxStreamEvent.Changed -> requestInboxRefresh()
+                        is InboxStreamEvent.Changed -> {
+                            val hint = event.mission
+                            if (hint != null && !heard(resolved.environment.environmentId, hint)) return@collect
+                            requestInboxRefresh()
+                        }
                         is InboxStreamEvent.Unsupported, is InboxStreamEvent.Closed -> {
                             terminal = event
                             return@collect
@@ -543,8 +749,17 @@ class RealZloRepository(
                     h.events.emit(event)
                 }
                 val end = terminal
+                if (mission && end is InboxStreamEvent.Unsupported) {
+                    // What was kept from before said it has Mission Control; the computer says it doesn't.
+                    synchronized(inboxLock) {
+                        if (store.activeEnvironmentId.value == resolved.environment.environmentId) {
+                            _missionState.value = MissionSnapshot(resolved.environment.environmentId, MissionSupport.UNSUPPORTED, fresh = true)
+                        }
+                    }
+                    continue
+                }
                 val restart = end is InboxStreamEvent.Closed && end.reason == SseCloseReason.SUPERSEDED &&
-                    (streamsPaused.value || streamEpoch.get() != epoch)
+                    (streamsPaused.value || streamEpoch.get() != epoch || (!mission && hasMission()))
                 if (!restart) {
                     if (end is InboxStreamEvent.Closed) {
                         h.events.emit(InboxStreamEvent.StatusChanged(StreamStatus.CLOSED, reason = end.reason))
@@ -555,6 +770,7 @@ class RealZloRepository(
                 h.events.emit(InboxStreamEvent.StatusChanged(StreamStatus.CLOSED, reason = PAUSED))
             }
         } finally {
+            hubReadsInbox = false
             synchronized(hubLock) { if (hub === h) hub = null }
         }
     }
@@ -587,5 +803,6 @@ class RealZloRepository(
         const val PAUSED = "paused"
         private const val REFRESH_DEBOUNCE_MS = 400L
         private const val HUB_LINGER_MS = 5_000L
+        private const val CONTINUE_WORDS = "Continue from where you stopped."
     }
 }

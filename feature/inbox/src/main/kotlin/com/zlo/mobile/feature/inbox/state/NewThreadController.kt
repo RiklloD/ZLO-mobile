@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.zlo.mobile.core.model.AppContainer
 import com.zlo.mobile.core.model.AttachmentLimits
+import com.zlo.mobile.core.model.MissionSupport
 import com.zlo.mobile.core.model.NewThreadDraft
 import com.zlo.mobile.core.model.ProductInboundAttachment
 import com.zlo.mobile.core.model.ProfileInfo
@@ -53,6 +54,8 @@ class NewThreadController(
     private val container: AppContainer,
     private val scope: CoroutineScope,
     initialProfileId: String?,
+    /** Words to begin with, from a suggestion. A draft that waits is kept above them. */
+    initialPrompt: String? = null,
 ) {
     private val repository = container.repository
     private val drafts = container.draftStore
@@ -115,6 +118,9 @@ class NewThreadController(
         } else {
             profileId = initialProfileId ?: inbox.lastUsedProfileId ?: "default"
         }
+        if (!initialPrompt.isNullOrBlank() && createdThreadId == null && initialPrompt !in prompt) {
+            prompt = if (prompt.isBlank()) initialPrompt else "${prompt.trimEnd()}\n\n$initialPrompt"
+        }
     }
 
     private var started = false
@@ -135,6 +141,9 @@ class NewThreadController(
         profileInfos.firstOrNull { it.profileId == id }?.displayName
             ?: repository.inboxState.value.profiles.firstOrNull { it.profileId == id }?.displayName
             ?: id
+
+    /** What is started is a project in the garden. */
+    val isProject: Boolean = repository.missionState.value.support == MissionSupport.SUPPORTED
 
     val profileLocked: Boolean get() = createdThreadId != null
 

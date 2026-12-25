@@ -2,6 +2,9 @@ package com.zlo.mobile.feature.inbox.domain
 
 import com.zlo.mobile.core.model.ATTACHMENTS_ONLY_CONTENT
 import com.zlo.mobile.core.model.FakeZloRepository
+import com.zlo.mobile.core.model.MissionMap
+import com.zlo.mobile.core.model.MissionStartRequest
+import com.zlo.mobile.core.model.MissionStartResponse
 import com.zlo.mobile.core.model.NewThreadDraft
 import com.zlo.mobile.core.model.ProductInboundAttachment
 import com.zlo.mobile.core.model.ProfileThreadCreateResponse
@@ -113,6 +116,39 @@ class NewThreadSagaTest {
             ),
             steps,
         )
+    }
+
+    @Test
+    fun `with Mission Control a plain draft is one start, and the same one when it is sent again`() = runTest {
+        val fake = FakeZloRepository(mission = MissionMap(1))
+        var fail = true
+        val repo = object : ZloRepository by fake {
+            override suspend fun startMission(environmentId: String, request: MissionStartRequest): Result<MissionStartResponse> {
+                val answer = fake.startMission(environmentId, request)
+                return if (fail) Result.failure(IOException("the answer got lost")) else answer
+            }
+            override suspend fun createProfileThread(profileId: String, clientActionId: String) = error("not step by step")
+        }
+        val saga = NewThreadSaga(repo, fake) { "action-1" }
+        val draft = NewThreadDraft(profileId = "dev", prompt = " Tidy up ", goalObjective = "All tidy")
+        val failed = saga.run(draft) as NewThreadSagaResult.Failed
+        assertEquals(SagaStep.START_PROJECT, failed.step)
+        assertEquals("the draft is kept", " Tidy up ", fake.pendingDraft.value!!.prompt)
+        fail = false
+        assertEquals("th-started", (saga.run(failed.draft) as NewThreadSagaResult.Success).threadId)
+        assertEquals(List(2) { MissionStartRequest("dev", "Tidy up", "All tidy", clientActionId = "action-1") }, fake.missionStarts)
+        assertNull(fake.pendingDraft.value)
+    }
+
+    @Test
+    fun `with Mission Control a chosen model, worktree or file still goes step by step`() = runTest {
+        val fake = FakeZloRepository(mission = MissionMap(1))
+        val saga = NewThreadSaga(fake, fake) { "action-1" }
+        val plain = NewThreadDraft(profileId = "zlo-mobile", prompt = "Go")
+        saga.run(plain.copy(model = "claude-opus-5-5"))
+        saga.run(plain.copy(useWorktree = true))
+        saga.run(plain, listOf(ProductInboundAttachment("image/png", "a.png", "AA==")))
+        assertTrue(fake.missionStarts.isEmpty())
     }
 
     @Test

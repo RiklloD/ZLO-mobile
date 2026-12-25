@@ -170,7 +170,13 @@ class ThreadViewModelTest {
         }
         val again = ThreadViewModel(stalled, "th-main-build")
         assertEquals(shown, again.uiState.value.data.messages)
-        runCurrent()
+        // The transcript is built on a real background thread, which the test's clock doesn't move.
+        val giveUp = System.nanoTime() + 5_000_000_000L
+        do {
+            runCurrent()
+            if (again.uiState.value.transcript.isNotEmpty()) break
+            Thread.sleep(5)
+        } while (System.nanoTime() < giveUp)
         assertTrue("transcript drawn from memory", again.uiState.value.transcript.isNotEmpty())
         assertTrue(again.uiState.value.data.loaded)
         again.viewModelScope.cancel()

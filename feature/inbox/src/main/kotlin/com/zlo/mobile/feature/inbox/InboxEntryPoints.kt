@@ -20,6 +20,8 @@ fun InboxHomeScreen(
     onOpenHostSwitcher: () -> Unit,
     onOpenMonitorSettings: () -> Unit,
     onNewThread: (profileId: String?) -> Unit,
+    /** Set where the garden is the home and this is the list of every conversation behind it. */
+    onBack: (() -> Unit)? = null,
 ) {
     InboxHome(
         container = container,
@@ -28,6 +30,7 @@ fun InboxHomeScreen(
         onOpenHostSwitcher = onOpenHostSwitcher,
         onOpenMonitorSettings = onOpenMonitorSettings,
         onNewThread = onNewThread,
+        onBack = onBack,
     )
 }
 
@@ -88,10 +91,13 @@ fun NewThreadBottomSheet(
     initialProfileId: String?,
     onDismiss: () -> Unit,
     onThreadCreated: (String) -> Unit,
+    /** Words to begin with, from something Nova or a result suggested. */
+    initialPrompt: String? = null,
 ) {
     NewThreadSheet(
         container = container,
         initialProfileId = initialProfileId,
+        initialPrompt = initialPrompt,
         onDismiss = onDismiss,
         onThreadCreated = onThreadCreated,
     )

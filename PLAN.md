@@ -1,5 +1,8 @@
 # ZLO Mobile — Android Companion App Plan
 
+> The home described below as "Redesigned Thread Organizing" is what a computer from before Mission Control
+> still shows. Since the garden, the app is laid out as `DESIGN.md` says under "Mission Control on a phone".
+
 ## Overview
 
 **ZLO Mobile** is a native Android application (Kotlin + Jetpack Compose, Material 3) for connecting to a user's ZLO backend over Tailscale to monitor threads, triage approvals/subagents, and start/steer threads from their phone.
@@ -14,7 +17,7 @@
    - The ZLO backend is the source of truth; the last `/inbox` JSON snapshot is cached locally on disk for instant cold-start rendering.
    - Manual DI through a frozen `AppContainer` eliminates annotation-processor coupling and merge conflicts across parallel modules.
 3. **ZLO Protocol Discipline**:
-   - **One app-wide `StreamLane`**: at most 1 active thread SSE stream + 1 inbox SSE stream (ZLO caps SSE at 3 per user across desktop + web + mobile!). Close both on `ON_STOP` unless the opt-in foreground monitor service is active (which holds only the inbox stream).
+   - **One app-wide `StreamLane`**: at most 1 active thread SSE stream + 1 hint stream, which is Mission Control's or, on an older computer, the inbox's (ZLO caps SSE at 3 per user across desktop + web + mobile!). Close both on `ON_STOP` unless the opt-in foreground monitor service is active (which holds only the inbox stream).
    - **Custom OkHttp SSE loop**: resends `Last-Event-ID`, uses `Authorization: Bearer` header (never `?token=`), treats HTTP `204` as superseded-stop, falls back to polling on `429`, cleanly resumes after 5-minute server lifetime close, uses 60s socket `readTimeout` as watchdog for 25s SSE keep-alive comments, and uses jittered `1/2/4/8/16/30s` backoff respecting `Retry-After` (reset after 15s open).
    - **Inbox invalidation**: `/inbox/events` carries hints with no replay — refetch `GET /api/webchat/v2/inbox` on connect, reconnect, and resume.
    - **CLI-provider polling**: When `QueueDoc.isExternalRun` (`runtime != "ironclaw" && running`), poll timeline + queue + tasks every 2.5s while foregrounded.

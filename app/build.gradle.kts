@@ -26,8 +26,8 @@ android {
         applicationId = "com.zlo.mobile"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.7.0"
+        versionCode = 9
+        versionName = "0.8.0"
     }
 
     signingConfigs {
@@ -83,6 +83,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
@@ -107,6 +108,7 @@ if (providers.gradleProperty("screens").isPresent) {
         systemProperty("screens.dir", rootProject.layout.buildDirectory.dir("screens").get().asFile)
         systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
         maxHeapSize = "3g"
+        maxParallelForks = 2 // one per scene class
         outputs.upToDateWhen { false }
     }
 }

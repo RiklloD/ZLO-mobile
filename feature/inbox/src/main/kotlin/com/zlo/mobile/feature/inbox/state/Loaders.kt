@@ -46,6 +46,12 @@ class ProfileIconLoader(
     private val _icons = MutableStateFlow<Map<String, ImageBitmap>>(emptyMap())
     val icons: StateFlow<Map<String, ImageBitmap>> = _icons.asStateFlow()
 
+    /** Another computer's profiles may carry the same ids. */
+    fun clear() {
+        synchronized(attempted) { attempted.clear() }
+        _icons.value = emptyMap()
+    }
+
     fun request(profileId: String, revision: String?) {
         if (revision.isNullOrBlank()) return
         val key = "$profileId@$revision"

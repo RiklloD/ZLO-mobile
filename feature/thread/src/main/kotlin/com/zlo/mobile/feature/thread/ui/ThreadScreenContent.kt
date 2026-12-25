@@ -93,6 +93,7 @@ internal fun ThreadScreenContent(
     onBack: () -> Unit,
     onOpenThread: (String) -> Unit,
     onOpenInspector: (String) -> Unit,
+    onAnswerOnDesk: (() -> Unit)? = null,
 ) {
     val colors = ZloTheme.colors
     val context = LocalContext.current
@@ -172,6 +173,7 @@ internal fun ThreadScreenContent(
                     onAnswerRequest = { req, value, approve -> vm.answerAgentRequest(req, value, approve) },
                     onRunCheck = vm::runGoalCheck,
                     onStopRetrying = vm::stopGoalRetrying,
+                    onAnswerOnDesk = onAnswerOnDesk,
                 )
                 if (moved != null) {
                     MovedThreadNotice(moved)
