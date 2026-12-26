@@ -427,6 +427,8 @@ pub struct Phone {
     pub label: str = ""
     pub link: Link = .Joining
     pub known: Known = Known {}
+    /// What each computer last said of its load; one that does not answer has none.
+    pub loads: Map<str, zlo.client.peer.EnvironmentResources> = Map.new()
     pub kept: Kept = Kept {}
     pub channel: str = ""
     pub limits: zlo.client.wire.AttachmentLimits = zlo.client.wire.AttachmentLimits {}

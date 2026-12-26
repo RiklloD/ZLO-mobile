@@ -439,6 +439,8 @@ fn toggle(s: Phone, mut v: ui.View<Msg>, key: str, title: str, under: str, on: b
     }
 }
 
+fn percent(part: f64) -> u64 { (std.num.max<f64>(std.num.min<f64>(part, 1.0), 0.0) * 100.0 + 0.5).to_u64() }
+
 fn computer_row(s: Phone, mut v: ui.View<Msg>, h: Host) {
     let p = s.l.p
     v.row("host", ui.Box { style: v.style(press(s, 0.0)), w: .Fill, h: .Hug, gap: 14.0, align: .Center, pad: pad(GUTTER, 10.0, 6.0, 10.0) }) { mut v =>
@@ -452,6 +454,16 @@ fn computer_row(s: Phone, mut v: ui.View<Msg>, h: Host) {
             if h.active {
                 let (ink, words) = match s.link { .Live => (p.success, "Connected"), .Broken { .. } => (p.danger, "Can't be reached"), _ => (p.warning, "Connecting") }
                 zlo.kit.line(mut v, s.l, "s", words, set(13.0, 18.0, ink))
+            }
+            if s.loads.get_view_str(h.id) is .Some(r) {
+                let cpu = r.cpu_usage ?? (if r.cpu_count == 0 { 0.0 } else { r.load_1m / r.cpu_count.to_f64() })
+                let memory = if r.memory_total_bytes == 0 { 0.0 } else { 1.0 - r.memory_available_bytes.to_f64() / r.memory_total_bytes.to_f64() }
+                let most = std.num.max<f64>(cpu, memory)
+                let (ink, word) = if most >= 0.9 { (p.danger, "Under heavy load") } else if most >= 0.7 { (p.warning, "Busy") } else { (p.success, "Light load") }
+                v.row("load", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    zlo.kit.line(mut v, s.l, "w", word, set(13.0, 18.0, ink))
+                    zlo.kit.line(mut v, s.l, "n", "CPU ${percent(cpu)}% · Memory ${percent(memory)}%", set(13.0, 18.0, p.muted))
+                }
             }
             zlo.kit.line_fill(mut v, s.l, "r", h.route, set(11.0, 16.0, p.faint, zlo.kit.MONO))
         }

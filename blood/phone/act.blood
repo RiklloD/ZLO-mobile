@@ -263,6 +263,7 @@ pub fn Phone.on(mut s: Phone, move msg: Msg) {
             s.tab = to
             s.refresh()
             if to is .Inbox { s.saw_now() }
+            s.read_loads()
         }
         .Shelf { to } => { s.shelf = to; s.home.feed.to_start(); if to is .Settled && s.map is .Some(_) && s.ledger.len() == 0 { s.ask(.Ledger { profile: .None, query: .None, cursor: .None }) }; s.refresh(); s.home.feed.to_start() }
         .Back => s.back()
@@ -528,7 +529,7 @@ pub fn Phone.entered(mut s: Phone, field: str) {
 /// its time runs, eight times a second and not at the screen's own rate; else only the ages change.
 pub fn Phone.paced(mut s: Phone) {
     let live = if s.sheet is .Some(_) { false } else if s.talk() is .Some(i) { s.talks[i].t.is_running() } else if s.places.is_empty() && s.tab is .Inbox { s.shows_work() } else { false }
-    let want: u64 = if live && !s.l.reduced { 125 } else if live { 1000 } else { 30_000 }
+    let want: u64 = if live && !s.l.reduced { 125 } else if live { 1000 } else if s.tab is .Computers && s.places.is_empty() { 5_000 } else { 30_000 }
     if want != s.pace { s.pace = want; s.order(BEAT, "", "", want) }
 }
 

@@ -47,6 +47,8 @@ pub enum Job {
     Search { query: str }
     Profiles
     Devices
+    /// How busy one of the paired computers is.
+    Load { of: str }
     Revoke { device: str }
     Code
     Move { thread: str, from: zlo.client.thread_move.MoveEnd, to: zlo.client.thread_move.MoveEnd }
@@ -100,6 +102,7 @@ pub enum Got {
     Search(zlo.client.history.HistorySearchResponse)
     Profiles(zlo.client.profile.ProfileListResponse)
     Devices(zlo.client.environment_access.DeviceList)
+    Load(zlo.client.peer.EnvironmentResources)
     Code(zlo.client.environment_access.PairingCodeIssued)
     Moved(zlo.client.thread_move.Moved)
 }
@@ -203,6 +206,7 @@ priv fn work(e: Errand) -> Got needs { zlo.client.Wire } fails { zlo.client.Fail
         .Ledger { profile, query, cursor } => .Ledger { page: zlo.client.mission.ledger(c, zlo.client.mission.MissionLedgerRequest { profile_id: profile.clone(), query: query.clone(), cursor: cursor.clone(), limit: .Some(50) })?, more: cursor is .Some(_) }
         .Search { query } => .Search(zlo.client.history.search(c, zlo.client.history.HistorySearchRequest { query: .Some(query.clone()), limit: .Some(30) })?)
         .Profiles => .Profiles(zlo.client.profile.list(c)?)
+        .Load { of } => .Load(zlo.client.environment_calls.resources(computer(of)?)?)
         .Devices => .Devices(zlo.client.environment_calls.devices(c)?)
         .Revoke { device } => { zlo.client.environment_calls.revoke_device(c, device)?; .Devices(zlo.client.environment_calls.devices(c)?) }
         .Code => .Code(zlo.client.environment_calls.issue_pairing_code(c)?)

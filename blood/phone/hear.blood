@@ -38,7 +38,7 @@ pub fn Phone.arrived(mut s: Phone, kind: i32, data: [u8], t_ns: u64) {
             if s.known.hosts.is_empty() { s.places.clear() } else { s.places = [.Pairing] }
         }
         AWAKE => s.awake(std.text.from_utf8_lossy(body))
-        BEATS => { s.beat += 1; if s.beat % 8 == 0 || s.pace > 1000 { s.refresh() } }
+        BEATS => { s.beat += 1; s.read_loads(); if s.beat % 8 == 0 || s.pace > 1000 { s.refresh() } }
         KNOWN => {
             s.known = std.json.decode_bytes<Known>(body) ?? Known {}
             s.arrange_hosts()
@@ -101,6 +101,13 @@ priv fn Phone.moved_over(mut s: Phone, env: str) {
     if env.is_empty() { return }
     // What it last said shows before it answers.
     s.ask(.Home { inbox: "", map: "", kept: true })
+}
+
+/// Asks every paired computer how busy it is, while the person looks at them.
+pub fn Phone.read_loads(mut s: Phone) {
+    if !(s.tab is .Computers) || !s.places.is_empty() { return }
+    let ids: Vec<str> = [h.id.clone() for h in s.known.hosts]
+    for id in ids { if s.busy.insert("load-$id") { s.ask(.Load { of: id.clone() }) } }
 }
 
 pub fn Phone.read_home(mut s: Phone) {
@@ -363,6 +370,7 @@ pub fn Phone.finished(mut s: Phone, move d: Done) {
         .Ledger { page, .. } => { for r in page.rows { s.ledger.insert(r.thread_id.clone(), r.clone()) }; s.refresh() }
         .Search(x) => { s.search = x.threads.clone(); s.arrange_found() }
         .Profiles(_) => {}
+        .Load(x) => if job is .Load { of } { let _ = s.busy.remove("load-$of"); s.loads.insert(of.clone(), move x) }
         .Devices(x) => { s.device_list = x.devices.clone(); s.arrange_devices() }
         .Code(c) => { s.code = c.code.clone(); s.code_until = c.expires_at.ms; let _ = s.busy.remove("code"); s.arrange_devices() }
         .Moved(m) => {
@@ -504,6 +512,7 @@ priv fn Phone.missed(mut s: Phone, job: Job, f: zlo.client.Failure) {
         .Stop { thread, .. } => { if s.find(thread) is .Some(i) { s.talks[i].t.clear_stop_requested(); s.talks[i].refresh() }; s.tell("It could not be stopped: $why", true) }
         .Mark { thread, .. } | .Delete { thread } => { let _ = s.patches.remove(thread); s.tell("That didn't get through: $why", true); s.refresh() }
         .Settle { threads, .. } => { for t in threads { let _ = s.patches.remove(t) }; s.tell("That didn't get through: $why", true); s.refresh() }
+        .Load { of } => { let _ = s.busy.remove("load-$of"); let _ = s.loads.remove(of) }
         .Git { thread } => { let _ = s.busy.remove("git"); if s.find(thread) is .Some(i) { s.talks[i].git_why = why } }
         .Diff { .. } => { s.arrange_diff("", false); s.tell(why, true) }
         _ => { s.busy = std.Set.new(); s.hidden = std.Set.new(); s.tell(why, true); s.refresh() }
