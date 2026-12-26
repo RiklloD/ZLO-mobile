@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.serialization.DeserializationStrategy
@@ -42,6 +43,12 @@ import kotlin.random.Random
 data class SseEvent(val id: String?, val event: String, val data: String)
 
 /** Why a stream ended for good (no further reconnects). Exposed as the `reason` of CLOSED events. */
+sealed interface RawStreamEvent {
+    data class Status(val live: Boolean) : RawStreamEvent
+    data class Frame(val data: String) : RawStreamEvent
+    data class Ended(val reason: String) : RawStreamEvent
+}
+
 object SseCloseReason {
     const val SUPERSEDED = "superseded"
     const val UNAUTHORIZED = "unauthorized"
@@ -82,6 +89,38 @@ class ZloSseClient(
                 is Signal.Status -> ThreadStreamEvent.StatusChanged(signal.status, signal.attempt, signal.delaySeconds, signal.reason)
                 is Signal.Event -> signal.value
                 is Signal.Ended -> ThreadStreamEvent.StatusChanged(StreamStatus.CLOSED, reason = signal.reason)
+            }
+        }
+
+    /** The same stream with its frames as they came, for a reader with types of its own (`:blood`). */
+    fun rawThreadEvents(target: ApiTarget, threadId: String, lane: StreamLane): Flow<RawStreamEvent> =
+        loop(
+            target = target,
+            segments = ZloApiClient.v2("threads", threadId, "events"),
+            lane = lane,
+            inbox = false,
+            decode = { e -> if (e.event == "keep_alive") Decoded(null, null) else Decoded(e.id, e.data) },
+        ).map { signal ->
+            when (signal) {
+                is Signal.Status -> RawStreamEvent.Status(signal.status == StreamStatus.LIVE)
+                is Signal.Event -> RawStreamEvent.Frame(signal.value)
+                is Signal.Ended -> RawStreamEvent.Ended(signal.reason)
+            }
+        }
+
+    /** The hints of Mission Control, or of the inbox alone, as they came (`:blood`). */
+    fun rawHints(target: ApiTarget, mission: Boolean, lane: StreamLane): Flow<RawStreamEvent> =
+        loop(
+            target = target,
+            segments = ZloApiClient.v2(if (mission) "mission" else "inbox", "events"),
+            lane = lane,
+            inbox = true,
+            decode = { e -> if (e.event == "keep_alive") Decoded(null, null) else Decoded(null, e.data) },
+        ).map { signal ->
+            when (signal) {
+                is Signal.Status -> RawStreamEvent.Status(signal.status == StreamStatus.LIVE)
+                is Signal.Event -> RawStreamEvent.Frame(signal.value)
+                is Signal.Ended -> RawStreamEvent.Ended(signal.reason)
             }
         }
 

@@ -31,3 +31,6 @@ include(":feature:inbox")
 include(":feature:thread")
 include(":feature:inspector")
 include(":feature:notify")
+
+// The trial in Blood, an app of its own beside the real one: `blood/README.md`. Only with -Pblood, for it needs a library built first.
+if (providers.gradleProperty("blood").isPresent) include(":blood")

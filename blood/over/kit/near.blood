@@ -1,0 +1,4 @@
+namespace zlo.kit
+
+/// Lays out rows up to `pt` points past each edge of the window, and no further.
+pub fn Feed.near(mut f: Feed, pt: f32) { f.list.over = ui.engine.height_units(pt) }

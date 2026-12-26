@@ -1,0 +1,534 @@
+/// Deals what the computer told onto the app's lists. It runs when something came in or was pressed,
+/// never while drawing.
+namespace zlo.phone
+
+pub fn is_stopped(k: zlo.client.mission.AttentionKind) -> bool { k is .CheckFailed | .Broken }
+
+fn mark_of(status: Option<zlo.client.inbox.InboxStatus>) -> Mark {
+    match status {
+        .Some(.NeedsInput) => .Asks
+        .Some(.Failed) | .Some(.Interrupted) => .Stopped
+        .Some(.Done) => .News
+        .Some(.Woke) => .Awake
+        .Some(.Working) | .Some(.Background) => .Working
+        .Some(.Limited) => .Waiting
+        .Some(.Stopped) | .None => .Read
+    }
+}
+
+fn mark_of_task(t: zlo.client.mission.MapTask) -> Mark {
+    match t.state.known() {
+        .Some(.NeedsYou) => .Asks
+        .Some(.Broken) => .Stopped
+        .Some(.NewResult) => .News
+        .Some(.Working) => .Working
+        .Some(.Queued) | .Some(.Limited) => .Waiting
+        _ => .Read
+    }
+}
+
+fn result(outcome: Option<str>, source: Option<zlo.client.Maybe<zlo.client.mission.OutcomeSource>>) -> str {
+    let said = first_prose(text(outcome))
+    if said.is_empty() { return "" }
+    if source is .Some(.Known(.Error)) { "Stopped: $said" } else { said }
+}
+
+/// Why work that runs may hang; empty while it gets on.
+fn snag(verb: str, pulse: Option<zlo.client.mission.WorkPulse>, plan: Option<zlo.client.mission.WorkPlan>, now: i64) -> str {
+    if verb.starts_with("Waiting") { return "" }
+    if pulse is .Some(p) && p.heard_at > 0 {
+        let thinks = verb.is_empty() || verb == "Thinking" || verb == "Writing to you" || verb == "Working" || verb == "Starting"
+        if now - p.heard_at >= (if thinks { zlo.client.mission.QUIET_MODEL_MS } else { zlo.client.mission.QUIET_TOOL_MS }) { return "Silent for ${span(now - p.heard_at)}" }
+        if p.again > 0 { return "Going in circles" }
+    }
+    if plan is .Some(w) && w.since is .Some(at) && now - at >= zlo.client.mission.LONG_STEP_MS { return "One step for ${span(now - at)}" }
+    ""
+}
+
+fn doing(verb: str, stuck: str, since: Option<i64>, now: i64) -> str {
+    if !stuck.is_empty() { return stuck.clone() }
+    if !verb.trim_view().is_empty() { return verb.trim() }
+    if since is .Some(at) { "Working for ${span(now - at)}" } else { "Working" }
+}
+
+fn limited(until: Option<i64>, now: i64) -> str { if until is .Some(at) && at > now { "Waiting for the provider, ${span(at - now)} more" } else { "Waiting for the provider" } }
+
+fn Phone.task_line(s: Phone, t: zlo.client.mission.MapTask) -> str {
+    match t.state.known() {
+        .Some(.Working) => {
+            let verb = text(t.live_verb)
+            let words = doing(verb, snag(verb, t.pulse, t.plan, s.now), t.working_since, s.now)
+            if t.plan is .Some(p) && p.total > 0 { "${p.done} of ${p.total} · $words" } else { words }
+        }
+        .Some(.NeedsYou) => {
+            if s.map is .Some(m) { for a in m.attention { if a.thread_id == t.thread_id { return a.question.clone() } } }
+            "Waiting on you"
+        }
+        .Some(.Queued) => "Not started yet"
+        .Some(.Limited) => limited(t.limit_reset_at, s.now)
+        .Some(.Broken) => { let r = result(t.outcome, t.outcome_source); if r.is_empty() { "Stopped on an error" } else { r } }
+        _ => { let r = result(t.outcome, t.outcome_source); if r.is_empty() { "Finished ${span(s.now - t.last_activity_at)} ago" } else { r } }
+    }
+}
+
+/// What work that runs is at.
+fn Phone.doing_line(s: Phone, p: zlo.client.mission.MapProject) -> str {
+    if p.runs_on is .Some(at) && !at.reachable { return if at.label.is_empty() { "Its computer is away" } else { "${at.label} is away" } }
+    let (verb, since, stuck) = (text(p.live_verb), p.working_since, "")
+    if p.working_since is .Some(_) { stuck = snag(verb, p.pulse, p.plan, s.now) }
+    let newest: u64 = 0
+    let busy = p.working_since is .Some(_)
+    for t in p.tasks {
+        if !(t.state is .Known(.Working)) { continue }
+        busy = true
+        if stuck.is_empty() { stuck = snag(text(t.live_verb), t.pulse, t.plan, s.now) }
+        if p.live_verb is .None && t.activity_seq >= newest { newest = t.activity_seq; verb = text(t.live_verb) }
+        if since is .None { since = t.working_since }
+    }
+    if !busy { for t in p.tasks { if t.state is .Known(.Limited) { return limited(t.limit_reset_at, s.now) } } }
+    doing(verb, stuck, since, s.now)
+}
+
+/// How far work is, by its own steps or else by its tasks.
+fn far_of(p: zlo.client.mission.MapProject) -> Option<(u32, u32)> {
+    if p.plan is .Some(w) && w.total > 0 { return .Some((w.done, w.total)) }
+    if p.tasks.len() < 2 { return .None }
+    let done: u32 = 0
+    for t in p.tasks { if t.state is .Known(.Done) | .Known(.NewResult) { done += 1 } }
+    .Some((done, p.tasks.len().to_u32()))
+}
+
+/// Where each project stands in the map: profile, place, and whether it is parked, by its lead thread.
+fn Phone.projects(s: Phone) -> Map<str, (u64, u64, bool)> {
+    let out: Map<str, (u64, u64, bool)> = Map.new()
+    if s.map is .Some(m) {
+        for i in 0..m.profiles.len() {
+            for k in 0..m.profiles[i].projects.len() { out.insert(m.profiles[i].projects[k].lead_thread_id.clone(), (i, k, false)) }
+            for k in 0..m.profiles[i].parked_projects.len() { out.insert(m.profiles[i].parked_projects[k].lead_thread_id.clone(), (i, k, true)) }
+        }
+    }
+    out
+}
+
+/// The rows as they stand once what the person did has gone through.
+fn Phone.patched(s: Phone) -> Vec<zlo.client.inbox.InboxRow> {
+    let out: Vec<zlo.client.inbox.InboxRow> = []
+    for r in s.rows {
+        let row = r.clone()
+        if s.patches.get_view_str(r.thread_id) is .Some(p) {
+            if p.gone { continue }
+            if p.state is .Some(to) { row.state = .Known(to); row.snooze_until = p.until; row.settled_at = if to is .Settled { .Some(s.now) } else { .None } }
+            if p.read && (status_of(r) is .Some(.Done) | .Some(.Woke)) { row.status = .None }
+        } else if r.parent_thread_id is .Some(up) && s.patches.get_view_str(up) is .Some(p) && p.state is .Some(.Settled) {
+            // A settle takes its subagents along, as the computer does.
+            row.state = .Known(.Settled)
+        }
+        out.push(move row)
+    }
+    out
+}
+
+/// The rows of one glance: which stand by themselves, and which under whom.
+struct Dealt { rows: Vec<zlo.client.inbox.InboxRow>, roots: Vec<u64>, under: Map<str, Vec<u64>> }
+
+fn is_parked(r: zlo.client.inbox.InboxRow) -> bool { state_of(r) is .Settled | .Snoozed }
+
+fn deal(move rows: Vec<zlo.client.inbox.InboxRow>) -> Dealt {
+    let at: Map<str, u64> = Map.new()
+    for i in 0..rows.len() { if rows[i].side_chat_of is .None && rows[i].moved_to is .None { at.insert(rows[i].thread_id.clone(), i) } }
+    let roots: Vec<u64> = []
+    let under: Map<str, Vec<u64>> = Map.new()
+    for i in 0..rows.len() {
+        if rows[i].side_chat_of is .Some(_) || rows[i].moved_to is .Some(_) { continue }
+        let up: Option<u64> = match rows[i].parent_thread_id { .Some(p) => at.lookup(p), .None => .None }
+        // An open subagent never hides on a closed shelf, and two that name each other each stand alone.
+        let nests = if up is .Some(k) { k != i && !(is_parked(rows[k]) && !is_parked(rows[i])) && !(rows[k].parent_thread_id is .Some(g) && g == rows[i].thread_id) } else { false }
+        if nests && up is .Some(k) {
+            let key = rows[k].thread_id.clone()
+            let all = under.get_cloned_str(key) ?? []
+            all.push(i)
+            under.insert(key, move all)
+        } else { roots.push(i) }
+    }
+    Dealt { rows: move rows, roots: move roots, under: move under }
+}
+
+/// Whose mark stands for an engine; ZLO's own runtime has none.
+fn logo_of(e: zlo.client.inbox.InboxEngine) -> str { match e.provider { .Some(p) => p.clone(), .None => if e.runtime_id == "ironclaw" { "" } else { e.runtime_id.clone() } } }
+
+/// Markdown as the plain words of a list's line.
+fn unmarked(t: str) -> str { zlo.client.transcript.plain_line(t.replace("**", "").replace("`", ""), 200) }
+
+/// The end of a path, which tells folders apart: "Dev/ZLO".
+fn short_path(p: str) -> str {
+    let all = [x.clone() for x in p.split("/") if !x.is_empty()]
+    let n = all.len()
+    if n < 3 { p.clone() } else { "${all[n - 2]}/${all[n - 1]}" }
+}
+
+fn Phone.card(s: Phone, d: Dealt, i: u64, projects: Map<str, (u64, u64, bool)>, named: bool) -> Card {
+    let r = d.rows[i]
+    let mark = mark_of(status_of(r))
+    let state = state_of(r)
+    let logos: Vec<str> = []
+    for e in r.engines { let l = logo_of(e); if !l.is_empty() && !logos.contains(l) && logos.len() < 3 { logos.push(move l) } }
+    let out = Card {
+        thread: r.thread_id.clone(), title: title_of(r), mark, logos: move logos
+        from: if named { s.name_of(r.profile_id) } else { "" }
+        at: if mark is .Working { r.working_since ?? r.last_activity_at } else if state is .Settled { r.settled_at ?? r.last_activity_at } else { r.last_activity_at }
+        runs: mark is .Working && r.working_since is .Some(_)
+        pinned: state is .Pinned, state
+        settles: !(mark is .Working | .Asks) && !(state is .Settled), past: state is .Settled
+    }
+    if projects.lookup(r.thread_id) is .Some((a, b, parked)) && s.map is .Some(m) {
+        let p = if parked { m.profiles[a].parked_projects[b] } else { m.profiles[a].projects[b] }
+        if mark is .Working { out.line = s.doing_line(p); out.far = far_of(p) }
+        else {
+            out.line = unmarked(result(p.outcome, p.outcome_source))
+            if p.changed is .Some(c) && c.files > 0 && !c.undone { out.added = c.added; out.removed = c.removed }
+            if !p.made.is_empty() { out.file = p.made[0].name.clone() }
+        }
+        for t in p.tasks { out.subs.push(Sub { thread: t.thread_id.clone(), title: if t.title.is_empty() { "Untitled task" } else { t.title.clone() }, mark: mark_of_task(t), line: s.task_line(t), logo: logo_of(t.engine) }) }
+    }
+    if out.subs.is_empty() && d.under.get_view_str(r.thread_id) is .Some(kids) {
+        for n in 0..kids.len() {
+            let k = kids[n]
+            let c = d.rows[k]
+            out.subs.push(Sub { thread: c.thread_id.clone(), title: title_of(c), mark: mark_of(status_of(c)), line: "", logo: if c.engines.is_empty() { "" } else { logo_of(c.engines[0]) } })
+        }
+    }
+    if out.line.is_empty() {
+        out.line = match status_of(r) {
+            .Some(.Failed) => "Stopped on an error", .Some(.Interrupted) => "Interrupted", .Some(.Limited) => limited(r.limit_reset_at, s.now), .Some(.Stopped) => "Paused"
+            .Some(.NeedsInput) => "Waiting for your answer", .Some(.Background) => "Its tasks are running"
+            _ => ""
+        }
+    }
+    if state is .Snoozed && r.snooze_until is .Some(t) { out.line = "Back ${s.when_words(t)}" }
+    if mark is .Asks { out.tone = .Asks }
+    if mark is .Stopped { out.tone = .Bad }
+    out
+}
+
+/// "at 18:00", "tomorrow at 9:00", "Monday at 9:00".
+pub fn Phone.when_words(s: Phone, ms: i64) -> str {
+    let local = ms + s.zone * 60_000
+    let m = (local / 60_000) % 1440
+    let clock = "${m / 60}:${if m % 60 < 10 { "0" } else { "" }}${m % 60}"
+    let day = s.day(ms)
+    if day == s.day(s.now) { "at $clock" } else if day == s.day(s.now) + 1 { "tomorrow at $clock" } else { "${s.day_words(day)} at $clock" }
+}
+
+/// What an item waits for, in the words and with the answers this phone can give.
+fn Phone.ask_of(s: Phone, a: zlo.client.mission.AttentionItem) -> Ask {
+    let kind = a.kind.known()
+    let from = s.name_of(a.profile_id)
+    let under = (match a.task_title { .Some(t) => t.clone(), .None => a.project_title.clone() })
+    let out = Ask {
+        item: a.source_ref.clone(), thread: a.thread_id.clone(), title: a.question.clone(), from: if from.is_empty() { under.clone() } else { "$from · $under" }
+        at: a.raised_at, stopped: if kind is .Some(k) { is_stopped(k) } else { false }, why: text(a.why), blocks: a.blocks
+    }
+    if out.stopped { out.title = under.clone(); if out.why.is_empty() { out.why = a.question.clone() } else { out.why = if kind is .Some(.CheckFailed) { out.why.clone() } else { first_prose(out.why) } } }
+    if a.approval is .Some(p) { if !p.question.is_empty() { out.title = p.question.clone() }; out.exactly = text(p.exactly); out.change = text(p.change) }
+    // Nobody should allow what they cannot see: without the request itself its conversation has it.
+    let shown = a.approval is .Some(_) || a.tool_name is .Some(_)
+    out.list = kind is .Some(.Question)
+    for c in a.choices {
+        let ok = match kind {
+            .Some(.Approval) | .Some(.CliApproval) => shown && a.run_id is .Some(_) && (c.id == "approve_once" || c.id == "allow" || c.id == "always_allow" || c.id == "deny")
+            .Some(.SignIn) => a.run_id is .Some(_) && c.id == "deny"
+            .Some(.Secret) | .Some(.LinkComputer) => c.id == "decline"
+            .Some(.CheckFailed) => c.id == "retry_check"
+            .Some(.Broken) => c.id == "continue"
+            .Some(.Question) => a.run_id is .Some(_) && a.question_field_id is .Some(_) && c.id != "open_sheet"
+            .None => false
+        }
+        if !ok { continue }
+        let said = if a.nova_suggestion is .Some(n) && n == c.id { "Nova's pick" } else if c.recommended && !a.forbids_preselect() { "Recommended" } else { "" }
+        out.choices.push(Choice { id: c.id.clone(), label: c.label.clone(), detail: text(c.description), said })
+    }
+    out.words = kind is .Some(.Question) && a.question_open && a.run_id is .Some(_) && a.question_field_id is .Some(_)
+    out.elsewhere = match kind {
+        .Some(.SignIn) => "Sign in on the computer: the page returns there."
+        .Some(.Secret) => "Open it to type the secret. It goes straight to the computer."
+        .Some(.LinkComputer) => "Open it to choose."
+        .Some(.Question) => if out.choices.is_empty() && !out.words { "It asks more than one thing. Open it to answer." } else { "" }
+        .None => "This app doesn't know this kind yet. Answer it on the computer."
+        _ => if out.choices.is_empty() { "Open the conversation to see all of it." } else { "" }
+    }
+    out
+}
+
+fn title(words: str, count: u64) -> Item { .Title { key: "title", words: words.clone(), count, filter: true } }
+fn head(key: str, words: str, count: u64) -> Item { .Head { key: key.clone(), words: words.clone(), count } }
+
+fn put_cards(mut out: Vec<Item>, move all: Vec<Card>) {
+    let n = all.len()
+    let i: u64 = 0
+    for c in move all { i += 1; let key = c.thread.clone(); out.push(.Card { key, card: move c, rule: i < n }) }
+}
+
+/// The inbox and everything counted from it.
+pub fn Phone.arrange(mut s: Phone) {
+    let d = deal(s.patched())
+    let projects = s.projects()
+    let only = s.kept.filter.clone()
+    let named = only.is_empty()
+    let asks: Vec<Item> = []
+    let told: std.Set<str> = std.Set.new()
+    let stopped: std.Set<str> = std.Set.new()
+    s.waits = 0
+    if s.map is .Some(m) {
+        // What waits for a decision before what has stopped; in each the computer's own order.
+        for last in 0u64..2 {
+            for a in m.attention {
+                let halt = if a.kind.known() is .Some(k) { is_stopped(k) } else { false }
+                if halt != (last == 1) { continue }
+                let _ = told.insert(a.thread_id.clone())
+                if halt { let _ = stopped.insert(a.root_thread_id.clone()) }
+                if s.hidden.contains(a.source_ref) { continue }
+                if !halt { s.waits += 1 }
+                asks.push(.Ask { key: "ask:${a.source_ref}", ask: s.ask_of(a) })
+            }
+        }
+    }
+    let (news, working, pinned, earlier): (Vec<Card>, Vec<Card>, Vec<Card>, Vec<Card>) = ([], [], [], [])
+    let (snoozed, settled): (Vec<Card>, Vec<Card>) = ([], [])
+    let main: u64 = 0
+    for i in 0..d.rows.len() {
+        // Waits in a way only its conversation can answer.
+        let r = d.rows[i]
+        if status_of(r) is .Some(.NeedsInput) && !is_parked(r) && r.side_chat_of is .None && r.moved_to is .None && !told.contains(r.thread_id) {
+            let c = s.card(d, i, projects, true)
+            s.waits += 1
+            asks.push(.Card { key: "wait:${c.thread}", card: move c, rule: true })
+        }
+    }
+    for i in d.roots {
+        let r = d.rows[i]
+        if !only.is_empty() && r.profile_id != only { continue }
+        match state_of(r) {
+            .Snoozed => snoozed.push(s.card(d, i, projects, named))
+            .Settled => settled.push(s.card(d, i, projects, named))
+            .Working => working.push(s.card(d, i, projects, named))
+            _ => {
+                main += 1
+                if status_of(r) is .Some(.NeedsInput) || stopped.contains(r.thread_id) { continue }
+                let c = s.card(d, i, projects, named)
+                if c.mark is .News | .Awake { news.push(move c) } else if c.pinned { pinned.push(move c) } else { earlier.push(move c) }
+            }
+        }
+    }
+    news.sort_by({ (a: Card, b: Card) -> Ordering => b.at.cmp(a.at) })
+    settled.sort_by({ (a: Card, b: Card) -> Ordering => b.at.cmp(a.at) })
+    s.counts = Counts { inbox: main, working: working.len(), snoozed: snoozed.len(), settled: settled.len() }
+    let out: Vec<Item> = []
+    match s.shelf {
+        .Inbox => {
+            out.push(title("Inbox", main))
+            if s.map is .Some(m) {
+                let today = s.day(s.now)
+                for p in m.profiles { for x in p.dates { if day_of(x.day) is .Some(day) && (day == today || day == today + 1) && !s.hidden.contains(x.date_id) { out.push(.Near { key: "near:${x.date_id}", words: "${s.day_words(day)} · ${x.what}" }) } } }
+            }
+            if !asks.is_empty() { out.push(head("h-asks", "Needs you", asks.len())); for a in move asks { out.push(move a) } }
+            if !news.is_empty() { out.push(head("h-news", "New", news.len())); put_cards(mut out, move news) }
+            if !working.is_empty() { out.push(head("h-work", "Working", working.len())); put_cards(mut out, move working) }
+            if !pinned.is_empty() { out.push(head("h-pins", "Pinned", 0)); put_cards(mut out, move pinned) }
+            if !earlier.is_empty() { out.push(head("h-rest", "Earlier", 0)); put_cards(mut out, move earlier) }
+        }
+        .Working => { out.push(title("Working", working.len())); put_cards(mut out, move working) }
+        .Snoozed => { out.push(title("Snoozed", snoozed.len())); put_cards(mut out, move snoozed) }
+        .Settled => { out.push(title("Settled", settled.len())); s.put_settled(mut out, move settled) }
+    }
+    if out.len() == 1 { out.push(.Note { key: "none", words: if !s.loaded { if s.link is .Broken { .. } { "Your computer can't be reached." } else { "Loading…" } } else { match s.shelf { .Inbox => "Nothing waits for you.", .Working => "Nothing is at work.", .Snoozed => "Nothing is snoozed.", .Settled => "What you settle is kept here." } } }) }
+    s.home.put(move out)
+}
+
+/// Settled work by the day it was settled, with what came of it where the computer has told.
+fn Phone.put_settled(s: Phone, mut out: Vec<Item>, move all: Vec<Card>) {
+    let day: Option<i64> = .None
+    for c in move all {
+        let on = s.day(c.at)
+        if day is .None || day != .Some(on) { day = .Some(on); out.push(head("day$on", s.day_words(on), 0)) }
+        if s.ledger.get_view_str(c.thread) is .Some(l) {
+            let said = result(l.outcome, l.outcome_source)
+            if !said.is_empty() { c.line = said }
+            if l.changed is .Some(x) && x.files > 0 && !x.undone { c.added = x.added; c.removed = x.removed }
+            if !l.made.is_empty() { c.file = l.made[0].name.clone() }
+        }
+        let key = c.thread.clone()
+        out.push(.Card { key, card: move c, rule: true })
+    }
+}
+
+/// At most two things a profile has to say.
+fn Phone.said(s: Phone, p: zlo.client.mission.MapProfile, m: zlo.client.mission.MissionMap) -> Vec<(str, Tone)> {
+    let (asks, broken, news, busy): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let halted: std.Set<str> = std.Set.new()
+    for a in m.attention {
+        if a.profile_id != p.profile_id || s.hidden.contains(a.source_ref) { continue }
+        let _ = halted.insert(a.root_thread_id.clone())
+        if a.kind.known() is .Some(k) && is_stopped(k) { broken += 1 } else { asks += 1 }
+    }
+    for x in p.projects {
+        if halted.contains(x.lead_thread_id) { continue }
+        let runs = x.working_since is .Some(_) || x.tasks.find_index({ t => t.state is .Known(.Working) }) is .Some(_)
+        if x.state is .Known(.CompleteUnread) { news += 1 } else if runs { busy += 1 }
+    }
+    let out: Vec<(str, Tone)> = []
+    if asks == 1 { out.push(("1 waits on you", .Asks)) } else if asks > 1 { out.push(("$asks wait on you", .Asks)) }
+    if broken > 0 { out.push(("$broken stopped", .Bad)) }
+    if news > 0 && out.len() < 2 { out.push(("$news new", .Good)) }
+    if busy > 0 && out.len() < 2 { out.push(("$busy working", .Busy)) }
+    if out.is_empty() { out.push((if !p.projects.is_empty() { "All read" } else if p.settled_count == 0 && p.parked_projects.is_empty() { "No projects yet" } else { "Quiet" }, .Quiet)) }
+    out
+}
+
+pub fn Phone.arrange_faces(mut s: Phone) {
+    let out: Vec<Item> = [.Title { key: "title", words: "Profiles", count: 0, filter: false }]
+    let names: Vec<str> = []
+    for p in s.profiles { let n = text(p.section); if !names.contains(n) { names.push(move n) } }
+    names.sort_by({ (a: str, b: str) -> Ordering => if a.is_empty() != b.is_empty() { b.is_empty().cmp(a.is_empty()) } else { a.cmp(b) } })
+    for n in names {
+        if names.len() > 1 || !n.is_empty() { out.push(head("sec-$n", if n.is_empty() { "Others" } else { n }, 0)) }
+        for p in s.profiles {
+            if (text(p.section)) != n { continue }
+            let (about, said): (str, Vec<(str, Tone)>) = (short_path(text(p.folder)), [])
+            if s.map is .Some(m) { for x in m.profiles { if x.profile_id == p.profile_id { if x.standing is .Some(st) { about = st.text.clone() }; said = s.said(x, m) } } }
+            out.push(.Profile { key: "p-${p.profile_id}", id: p.profile_id.clone(), name: p.display_name.clone(), about, said, rule: true })
+        }
+    }
+    if s.profiles.is_empty() { out.push(.Note { key: "none", words: if s.loaded { "No profiles yet." } else { "Loading…" } }) }
+    s.faces.put(move out)
+}
+
+pub fn Phone.arrange_profile(mut s: Phone, id: str) {
+    let out: Vec<Item> = []
+    let d = deal(s.patched())
+    let projects = s.projects()
+    let name = s.name_of(id)
+    let (about, standing) = ("", "")
+    for p in s.profiles { if p.profile_id == id { about = short_path(text(p.folder)); if p.git_branch is .Some(b) { about = "$about · $b" } } }
+    let (ideas, dates, holds): (Vec<Item>, Vec<Item>, Vec<Item>) = ([], [], [])
+    if s.map is .Some(m) {
+        for x in m.profiles {
+            if x.profile_id != id { continue }
+            if x.standing is .Some(st) { standing = st.text.clone(); for i in 0..st.next.len() { ideas.push(.Idea { key: "idea$i", profile: id.clone(), words: st.next[i].clone() }) } }
+            for t in x.dates { if day_of(t.day) is .Some(day) && day >= s.day(s.now) && !s.hidden.contains(t.date_id) { dates.push(.Dated { key: "date-${t.date_id}", id: t.date_id.clone(), words: t.what.clone(), when: s.day_words(day) }) } }
+            for h in x.holds { if !s.hidden.contains(h.id) { holds.push(.Held { key: "held-${h.id}", id: h.id.clone(), words: h.text.clone(), under: text(h.question) }) } }
+        }
+    }
+    out.push(.Face { key: "face", id: id.clone(), name: move name, about, standing })
+    if !ideas.is_empty() { out.push(head("h-ideas", "What could come next", 0)); for i in move ideas { out.push(move i) } }
+    if !dates.is_empty() { out.push(head("h-dates", "Coming up", 0)); for i in move dates { out.push(move i) } }
+    out.push(.Segs { key: "segs" })
+    let cards: Vec<Card> = []
+    for i in d.roots {
+        if d.rows[i].profile_id != id { continue }
+        let st = state_of(d.rows[i])
+        let here = match s.seg { .Active => !(st is .Settled | .Pinned), .Pinned => st is .Pinned, .Settled => st is .Settled }
+        if here { cards.push(s.card(d, i, projects, false)) }
+    }
+    if cards.is_empty() { out.push(.Note { key: "none", words: match s.seg { .Active => "Nothing going on.", .Pinned => "Nothing pinned.", .Settled => "Nothing settled yet." } }) }
+    else if s.seg is .Settled { cards.sort_by({ (a: Card, b: Card) -> Ordering => b.at.cmp(a.at) }); s.put_settled(mut out, move cards) } else { put_cards(mut out, move cards) }
+    if s.map is .Some(_) {
+        out.push(head("h-holds", "What holds here", 0))
+        for i in move holds { out.push(move i) }
+        out.push(.Rule { key: "rule", profile: id.clone() })
+    }
+    s.profile.put(move out)
+}
+
+pub fn Phone.arrange_found(mut s: Phone) {
+    let q = s.typed("search").lower()
+    let d = deal(s.patched())
+    let projects = s.projects()
+    let cards: Vec<Card> = []
+    let had: std.Set<str> = std.Set.new()
+    for i in 0..d.rows.len() {
+        let r = d.rows[i]
+        let st = state_of(r)
+        let here = match s.sift { .All => true, .Pinned => st is .Pinned, .Snoozed => st is .Snoozed, .Settled => st is .Settled, .Automations => r.automation }
+        if !here || (!q.is_empty() && !title_of(r).lower().contains(q)) { continue }
+        let _ = had.insert(r.thread_id.clone())
+        cards.push(s.card(d, i, projects, true))
+    }
+    cards.sort_by({ (a: Card, b: Card) -> Ordering => b.at.cmp(a.at) })
+    // What only the words inside a conversation match, as the computer found it.
+    if s.sift is .All && !q.is_empty() {
+        for h in s.search {
+            if had.contains(h.thread_id) { continue }
+            cards.push(Card { thread: h.thread_id.clone(), title: match h.title { .Some(t) => t.clone(), .None => "Conversation" }, mark: .Read, line: if h.hits.is_empty() { "" } else { zlo.client.transcript.plain_line(h.hits[0].snippet, 160) }, at: match h.updated_at { .Some(t) => t.ms, .None => 0 } })
+        }
+    }
+    let out: Vec<Item> = []
+    if cards.is_empty() { out.push(.Note { key: "none", words: "Nothing found." }) } else { out.push(head("n", "${cards.len()} ${if cards.len() == 1 { "conversation" } else { "conversations" }}", 0)) }
+    put_cards(mut out, move cards)
+    s.found.put(move out)
+}
+
+pub fn Phone.arrange_hosts(mut s: Phone) {
+    let out: Vec<Item> = [.Title { key: "title", words: "Computers", count: 0, filter: false }]
+    for i in 0..s.known.hosts.len() { out.push(.Computer { key: "c-${s.known.hosts[i].id}", ix: i }) }
+    if !s.known.hosts.is_empty() {
+        out.push(.Line { key: "devices", icon: zlo.kit.glyphs.SMARTPHONE, words: "Paired devices", say: .Go { place: .Devices } })
+        out.push(.Line { key: "alerts", icon: zlo.kit.glyphs.BELL, words: "Notifications", say: .Go { place: .Alerts } })
+    }
+    out.push(.Pairing { key: "pairing" })
+    s.hosts.put(move out)
+}
+
+pub fn Phone.arrange_devices(mut s: Phone) {
+    let out: Vec<Item> = [head("h", "Access to ${s.label}", 0)]
+    for d in s.device_list {
+        if d.revoked_at is .Some(_) { continue }
+        let seen = match d.last_seen_at { .Some(t) => "Seen ${short(s.now - t.ms)} ago", .None => "Not seen yet" }
+        out.push(.Device { key: "d-${d.device_id}", id: d.device_id.clone(), words: d.label.clone(), under: "${if d.current { "This device" } else { seen }}${if d.os.is_empty() { "" } else { " · ${d.os}" }}", own: d.current })
+    }
+    if s.device_list.is_empty() { out.push(.Note { key: "none", words: "Loading…" }) }
+    out.push(.Code { key: "code" })
+    s.devices.put(move out)
+}
+
+/// A patch, line by line.
+pub fn Phone.arrange_diff(mut s: Phone, patch: str, whole: bool) {
+    let cut = whole
+    let out: Vec<Item> = []
+    let (n, old, new): (u64, u32, u32) = (0, 0, 0)
+    for l in patch.split("\n") {
+        n += 1
+        if l.starts_with("diff --git") { let name = l.clone(); let at = name.find(" b/") ?? 0; out.push(.Head { key: "l$n", words: if at > 0 { name[at + 3..].clone() } else { name.clone() }, count: 0 }); continue }
+        if l.starts_with("index ") || l.starts_with("--- ") || l.starts_with("+++ ") || l.starts_with("new file") || l.starts_with("deleted file") || l.starts_with("similarity") || l.starts_with("old mode") || l.starts_with("new mode") { continue }
+        if l.starts_with("@@") {
+            // `@@ -12,7 +14,9 @@`
+            let at = l.find("+") ?? 0
+            let num: u32 = 0
+            for i in at + 1..l.len() { let b = l.byte(i); if b < '0' || b > '9' { break }; num = num * 10 + (b - '0').to_u32() }
+            new = num
+            out.push(.Diff { key: "l$n", words: l.clone(), tone: .Quiet, no: 0 })
+            continue
+        }
+        if l.starts_with("+") { out.push(.Diff { key: "l$n", words: l.clone(), tone: .Good, no: new }); new += 1 }
+        else if l.starts_with("-") { out.push(.Diff { key: "l$n", words: l.clone(), tone: .Bad, no: 0 }); old += 1 }
+        else if !l.is_empty() { out.push(.Diff { key: "l$n", words: l.clone(), tone: .Plain, no: new }); new += 1 }
+        if out.len() > 20_000 { cut = true; break }
+    }
+    let _ = old
+    if out.is_empty() { out.push(.Note { key: "none", words: "No changes here." }) }
+    if cut { out.push(.Note { key: "cut", words: "The rest is too long for the phone." }) }
+    s.diff.put(move out)
+}
+
+/// Brings every list that can be seen up to what is known.
+pub fn Phone.refresh(mut s: Phone) {
+    s.arrange()
+    if s.tab is .Profiles { s.arrange_faces() }
+    if s.tab is .Computers { s.arrange_hosts() }
+    if s.places.is_empty() { return }
+    match s.places[s.places.len() - 1].clone() {
+        .Profile { id } => s.arrange_profile(id)
+        .Search => s.arrange_found()
+        .Devices => s.arrange_devices()
+        _ => {}
+    }
+}

@@ -1,0 +1,257 @@
+/// What is done beside the drawing: every call to a computer and the reading of its answer. A job
+/// goes to one of Kotlin's worker threads as a box, runs here with the desktop app's own client, and
+/// its answer comes back as a box, so the thread that draws never waits and never parses.
+namespace zlo.phone
+
+pub enum Job {
+    /// The inbox and the map, when they changed since these tags.
+    Home { inbox: str, map: str, kept: bool = false }
+    Session
+    Talk { thread: str, kept: bool = false }
+    Earlier { thread: str, cursor: str }
+    /// What stands around a conversation: tasks, queue, goal, its model.
+    Around { thread: str, all: bool }
+    Commands
+    Requests
+    Send { thread: str, channel: str, id: str, words: str, files: Vec<zlo.client.threads.InboundAttachment>, pending: u64 }
+    Command { thread: str, words: str }
+    Stop { thread: str, run: str }
+    Retry { thread: str, run: str }
+    Gate { thread: str, run: str, gate: str, yes: bool, always: bool, words: str }
+    Answer { thread: str, run: str, gate: str, answer: Option<zlo.client.wire.QuestionAnswer> }
+    Request { id: str, answer: zlo.client.peer.AgentRequestAnswer }
+    Mark { thread: str, action: zlo.client.inbox.InboxAction, until: Option<i64> }
+    Settle { threads: Vec<str>, settle: bool }
+    Read { thread: str }
+    Seen { kind: zlo.client.mission.AttentionKind, item: str }
+    Keep { profile: str, words: str }
+    Drop { id: str }
+    Delete { thread: str }
+    Say { thread: str, channel: str, id: str, words: str }
+    Check { thread: str, action: zlo.client.inbox.GoalCheckAction, revision: u64 }
+    Nova { profile: Option<str>, thread: Option<str> }
+    Confirm { profile: str, prompt: str, goal: Option<str>, id: str }
+    Begin { ask: Beginning }
+    Queue { thread: str, action: zlo.client.orchestration.QueueAction }
+    CancelTask { thread: str, task: str }
+    Lineage { thread: str }
+    Fork { thread: str, summary: bool }
+    Links
+    Offload { thread: str, to: str, words: Option<str> }
+    Route { thread: str, provider: str, model: str, effort: Option<str> }
+    Providers
+    Git { thread: str }
+    Diff { thread: str, scope: zlo.client.thread_repo.GitDiffScope, path: Option<str> }
+    GitDo { thread: str, action: zlo.client.thread_repo.ThreadGitAction }
+    Ledger { profile: Option<str>, query: Option<str>, cursor: Option<str> }
+    Search { query: str }
+    Profiles
+    Devices
+    Revoke { device: str }
+    Code
+    Move { thread: str, from: zlo.client.thread_move.MoveEnd, to: zlo.client.thread_move.MoveEnd }
+}
+
+/// A new conversation: made first, then set up, then told what to do, so nothing typed is lost on the way.
+pub struct Beginning {
+    pub profile: str
+    pub channel: str
+    pub words: str
+    pub goal: Option<str> = .None
+    pub worktree: bool = false
+    pub route: Option<(str, str, Option<str>)> = .None
+    pub files: Vec<zlo.client.threads.InboundAttachment> = []
+    pub id: str
+    /// Made by an earlier try.
+    pub thread: Option<str> = .None
+}
+
+pub struct Around {
+    pub tasks: Option<zlo.client.orchestration.ThreadTasks> = .None
+    pub drawn: Option<Vec<zlo.client.transcript.TaskView>> = .None
+    pub queue: Option<zlo.client.orchestration.QueueDoc> = .None
+    pub goal: Option<zlo.client.inbox.ThreadGoalResponse> = .None
+    pub route: Option<zlo.client.orchestration.ThreadRoute> = .None
+}
+
+pub enum Got {
+    Nothing
+    Home { inbox: zlo.client.Tagged<zlo.client.inbox.InboxListResponse>, map: Option<zlo.client.Tagged<zlo.client.mission.MissionMap>>, kept: bool }
+    Session(zlo.client.wire.SessionInfo)
+    Talk { page: zlo.client.wire.TimelinePage, kept: bool }
+    Earlier(zlo.client.history.TimelineRead)
+    Around(Around)
+    Commands(zlo.client.wire.CommandList)
+    Requests(zlo.client.peer.AgentRequestList)
+    Sent(zlo.client.wire.SubmitAck)
+    Command(zlo.client.wire.CommandOutcome)
+    Inbox(zlo.client.Tagged<zlo.client.inbox.InboxListResponse>)
+    Goal(zlo.client.inbox.ThreadGoalResponse)
+    /// A conversation to open, and what did not come along.
+    Thread { id: str, note: str }
+    Queue(zlo.client.orchestration.QueueDoc)
+    Lineage(zlo.client.orchestration.Lineage)
+    Links(zlo.client.peer.PeerLinkList)
+    Route(zlo.client.orchestration.ThreadRoute)
+    Providers(zlo.client.orchestration.ProviderCatalog)
+    Git { view: zlo.client.thread_repo.GitStatusView, note: str }
+    Diff(zlo.client.thread_repo.GitPatchView)
+    Ledger { page: zlo.client.mission.MissionLedgerPage, more: bool }
+    Search(zlo.client.history.HistorySearchResponse)
+    Profiles(zlo.client.profile.ProfileListResponse)
+    Devices(zlo.client.environment_access.DeviceList)
+    Code(zlo.client.environment_access.PairingCodeIssued)
+    Moved(zlo.client.thread_move.Moved)
+}
+
+/// A job on its way: `env` is the computer it was asked of, whichever is active when it answers.
+pub struct Errand { pub no: u64, pub env: str, pub job: Job }
+
+pub struct Done { pub no: u64, pub env: str, pub got: Got, pub failed: Option<zlo.client.Failure> = .None }
+
+/// The computer `env` as the client sees it. `kept` reads what its last answers were, without asking.
+fn computer(env: str, kept: bool = false) -> zlo.client.Client fails { zlo.client.Failure } {
+    zlo.client.Client.new(zlo.client.Connection { base_url: if kept { "kept:$env" } else { env.clone() }, token: zlo.client.Token.new("android")?, token_source: "" })
+}
+
+fn is_missing(f: zlo.client.Failure) -> bool { f.status == 404 || f.status == 405 || f.status == 501 }
+
+fn refused(words: str) -> zlo.client.Failure { zlo.client.Failure { message: words.clone(), ..zlo.client.Failure.of_kind(.Api) } }
+
+pub fn run(e: Errand) -> Done needs { zlo.client.Wire } {
+    match (try work(e)) {
+        .Ok(got) => Done { no: e.no, env: e.env.clone(), got: move got }
+        .Err(f) => Done { no: e.no, env: e.env.clone(), got: .Nothing, failed: .Some(move f) }
+    }
+}
+
+priv fn work(e: Errand) -> Got needs { zlo.client.Wire } fails { zlo.client.Failure } {
+    let c = computer(e.env)?
+    match e.job {
+        .Home { inbox, map, kept } => {
+            let from = if kept { computer(e.env, true)? } else { computer(e.env)? }
+            let rows = zlo.client.inbox.list_changed(from, inbox)?
+            // A computer from before Mission Control has no map; one that can't be read is no reason to hide the rows.
+            let seen: Option<zlo.client.Tagged<zlo.client.mission.MissionMap>> = try { .Some(zlo.client.mission.map_changed(from, map)?) } catch {
+                f => if is_missing(f) || kept { .None } else { fail f.clone() }
+            }
+            .Home { inbox: move rows, map: move seen, kept }
+        }
+        .Session => .Session(zlo.client.threads.session(c)?)
+        .Talk { thread, kept } => .Talk { page: zlo.client.threads.timeline(if kept { computer(e.env, true)? } else { computer(e.env)? }, thread, 60)?, kept }
+        .Earlier { thread, cursor } => .Earlier(zlo.client.history.TimelineRead.of(.Some(cursor.clone()), zlo.client.history.timeline_page(c, thread, 60, .Some(cursor.clone()))?))
+        .Around { thread, all } => .Around(around(c, thread, all))
+        .Commands => .Commands(zlo.client.threads.list_commands(c)?)
+        .Requests => .Requests(zlo.client.environment_calls.agent_requests(c)?)
+        .Send { thread, channel, id, words, files, .. } => .Sent(submit(c, channel, thread, words, files, id)?)
+        .Say { thread, channel, id, words } => {
+            let ack = submit(c, channel, thread, words, [], id)?
+            if ack.landed() is .Refused { fail refused(ack.notice ?? "It is busy and didn't take the message.") }
+            .Sent(move ack)
+        }
+        .Command { thread, words } => .Command(zlo.client.threads.execute_command(c, thread, words)?)
+        .Stop { thread, run } => { zlo.client.threads.cancel_run(c, thread, run)?; .Nothing }
+        .Retry { thread, run } => { zlo.client.threads.retry_run(c, thread, run)?; .Nothing }
+        .Gate { thread, run, gate, yes, always, words } => {
+            let at = zlo.client.threads.GateAt { thread_id: thread.clone(), run_id: run.clone(), gate_ref: gate.clone() }
+            if !yes && !words.is_empty() { zlo.client.threads.resolve_gate_with_feedback(c, at, words)? }
+            else { zlo.client.threads.resolve_gate(c, at, if yes { .Approve { always } } else { .Decline })? }
+            .Nothing
+        }
+        .Answer { thread, run, gate, answer } => {
+            zlo.client.threads.answer_question(c, zlo.client.threads.GateAt { thread_id: thread.clone(), run_id: run.clone(), gate_ref: gate.clone() }, answer.clone())?
+            .Nothing
+        }
+        .Request { id, answer } => { let _ = zlo.client.environment_calls.answer_agent_request(c, id, answer)?; .Nothing }
+        .Mark { thread, action, until } => .Inbox(zlo.client.inbox.mark(c, thread, action, until)?)
+        .Settle { threads, settle } => { let _ = zlo.client.mission.settle(c, zlo.client.mission.MissionSettleRequest { thread_ids: threads.clone(), settle })?; .Nothing }
+        .Read { thread } => { let _ = zlo.client.mission.mark_read(c, zlo.client.mission.MissionMarkReadRequest { thread_id: thread.clone() })?; .Nothing }
+        .Seen { kind, item } => { let _ = zlo.client.mission.mark_attention(c, zlo.client.mission.MissionAttentionMarkRequest { kind, source_ref: item.clone(), action: .Seen })?; .Nothing }
+        .Keep { profile, words } => { let _ = zlo.client.mission.keep(c, .Rule { profile_id: .Some(profile.clone()), text: words.clone() })?; .Nothing }
+        .Drop { id } => { let _ = zlo.client.mission.keep(c, .Drop { id: id.clone() })?; .Nothing }
+        .Delete { thread } => { zlo.client.threads.delete_thread(c, thread)?; .Nothing }
+        .Check { thread, action, revision } => .Goal(zlo.client.inbox.goal_check_action(c, thread, action, revision)?)
+        .Nova { profile, thread } => {
+            let t = zlo.client.mission.nova_thread(c, .Some(zlo.client.mission.GardenPlace { profile_id: profile.clone(), thread_id: thread.clone() }))?
+            .Thread { id: t.thread_id, note: "" }
+        }
+        .Confirm { profile, prompt, goal, id } => {
+            let r = zlo.client.mission.start(c, zlo.client.mission.MissionStartRequest { profile_id: profile.clone(), prompt: prompt.clone(), goal: goal.clone(), origin: .Nova, confirmed: true, client_action_id: .Some(id.clone()) })?
+            .Thread { id: r.thread_id ?? "", note: "" }
+        }
+        .Begin { ask } => begin(c, ask)?
+        .Queue { thread, action } => .Queue(zlo.client.orchestration.mutate_queue(c, thread, action)?)
+        .CancelTask { task, .. } => { let _ = zlo.client.orchestration.cancel_task(c, task)?; .Nothing }
+        .Lineage { thread } => .Lineage(zlo.client.orchestration.thread_lineage(c, thread)?)
+        .Fork { thread, summary } => {
+            let f = zlo.client.orchestration.fork_thread(c, thread, zlo.client.orchestration.ForkOptions { summary: if summary { .Some(true) } else { .None } })?
+            .Thread { id: f.fork_thread_id, note: "" }
+        }
+        .Links => .Links(zlo.client.environment_calls.peer_links(c)?)
+        .Offload { thread, to, words } => { let _ = zlo.client.orchestration.offload_thread(c, thread, to, words, [])?; .Nothing }
+        .Route { thread, provider, model, effort } => {
+            let _ = zlo.client.orchestration.set_thread_route(c, thread, provider, model, effort)?
+            .Route(zlo.client.orchestration.thread_route(c, thread)?)
+        }
+        .Providers => .Providers(zlo.client.orchestration.providers(c)?)
+        .Git { thread } => .Git { view: zlo.client.repo_calls.thread_git_status(c, thread)?, note: "" }
+        .Diff { thread, scope, path } => .Diff(zlo.client.repo_calls.thread_git_diff(c, thread, scope, path)?)
+        .GitDo { thread, action } => {
+            let r = zlo.client.repo_calls.thread_git_change(c, thread, action)?
+            .Git { view: r.status.clone(), note: r.note ?? "" }
+        }
+        .Ledger { profile, query, cursor } => .Ledger { page: zlo.client.mission.ledger(c, zlo.client.mission.MissionLedgerRequest { profile_id: profile.clone(), query: query.clone(), cursor: cursor.clone(), limit: .Some(50) })?, more: cursor is .Some(_) }
+        .Search { query } => .Search(zlo.client.history.search(c, zlo.client.history.HistorySearchRequest { query: .Some(query.clone()), limit: .Some(30) })?)
+        .Profiles => .Profiles(zlo.client.profile.list(c)?)
+        .Devices => .Devices(zlo.client.environment_calls.devices(c)?)
+        .Revoke { device } => { zlo.client.environment_calls.revoke_device(c, device)?; .Devices(zlo.client.environment_calls.devices(c)?) }
+        .Code => .Code(zlo.client.environment_calls.issue_pairing_code(c)?)
+        .Move { thread, from, to } => .Moved(zlo.client.thread_move.move_thread(computer(from.environment_id)?, computer(to.environment_id)?, thread, from, to)?)
+    }
+}
+
+@derive(std.Json) priv struct Words {
+    client_action_id: str
+    thread_id: str
+    content: str
+    @std.Json(omit_empty: true) attachments: Vec<zlo.client.threads.InboundAttachment> = []
+}
+
+/// Under the caller's id: words whose answer never came can go again without arriving twice.
+priv fn submit(c: zlo.client.Client, channel: str, thread: str, words: str, files: Vec<zlo.client.threads.InboundAttachment>, id: str) -> zlo.client.wire.SubmitAck
+    needs { zlo.client.Wire } fails { zlo.client.Failure } {
+    let content = if words.is_empty() && !files.is_empty() { zlo.client.wire.ATTACHMENTS_ONLY_CONTENT } else { words.clone() }
+    c.post<Words, zlo.client.wire.SubmitAck>("${zlo.client.V2}/channels/${zlo.client.seg(channel)}/messages", Words { client_action_id: id.clone(), thread_id: thread.clone(), content, attachments: files.clone() })?
+}
+
+/// Each part by itself: an older computer that lacks one still tells the rest.
+priv fn around(c: zlo.client.Client, thread: str, all: bool) -> Around needs { zlo.client.Wire } {
+    let out = Around {}
+    let raw = c.call(.Get, "${zlo.client.V2}/threads/${zlo.client.seg(thread)}/tasks", "") ?? []
+    if !raw.is_empty() {
+        out.tasks = try { .Some(zlo.client.document<zlo.client.orchestration.ThreadTasks>(raw)?) } catch { _ => .None }
+        // The transcript has a view of its own of the same tasks.
+        out.drawn = try { .Some(zlo.client.document<Drawn>(raw)?.tasks.clone()) } catch { _ => .None }
+    }
+    out.queue = try { .Some(zlo.client.orchestration.thread_queue(c, thread)?) } catch { _ => .None }
+    if all {
+        out.goal = try { .Some(zlo.client.inbox.thread_goal(c, thread)?) } catch { _ => .None }
+        out.route = try { .Some(zlo.client.orchestration.thread_route(c, thread)?) } catch { _ => .None }
+    }
+    out
+}
+
+@derive(std.Json) priv struct Drawn { tasks: Vec<zlo.client.transcript.TaskView> = [] }
+
+priv fn begin(c: zlo.client.Client, ask: Beginning) -> Got needs { zlo.client.Wire } fails { zlo.client.Failure } {
+    let id = match ask.thread { .Some(t) => t.clone(), .None => zlo.client.profile.create_thread(c, ask.profile)?.thread_id.clone() }
+    let missed: Vec<str> = []
+    if ask.route is .Some((provider, model, effort)) {
+        try { let _ = zlo.client.orchestration.set_thread_route(c, id, provider, model, effort)? } catch { _ => missed.push("the model") }
+    }
+    if ask.worktree { try { let _ = zlo.client.orchestration.start_thread_worktree(c, id, .None)? } catch { _ => missed.push("the worktree") } }
+    if ask.goal is .Some(goal) { try { let _ = zlo.client.inbox.set_thread_goal(c, id, .Some(goal.clone()), .None)? } catch { _ => missed.push("the goal") } }
+    let ack = submit(c, ask.channel, id, ask.words, ask.files, ask.id)?
+    if ack.landed() is .Refused { fail refused(ack.notice ?? "It didn't take the message.") }
+    .Thread { id, note: if missed.is_empty() { "" } else { "Started without ${std.text.join(missed, " and ")}" } }
+}

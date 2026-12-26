@@ -1,0 +1,511 @@
+/// What comes in: how the computer stands, answers to jobs, live frames and hints.
+namespace zlo.phone
+
+priv const HEAD: u64 = 24
+
+/// The clock of the event being answered.
+pub fn Phone.tick(mut s: Phone, t_ns: u64) { s.now = (t_ns / 1_000_000).to_i64() + s.ahead }
+
+/// An event from Kotlin: `[id u64][status u32][unused u32][unix ms u64]` and its body.
+pub fn Phone.arrived(mut s: Phone, kind: i32, data: [u8], t_ns: u64) {
+    if data.len() < HEAD { return }
+    let id = std.bytes.load_u64_le(data, 0)
+    let status = std.bytes.load_u32_le(data, 8)
+    s.ahead = std.bytes.load_u64_le(data, 16).to_i64() - (t_ns / 1_000_000).to_i64()
+    s.tick(t_ns)
+    let body: [u8] = data[HEAD..data.len()]
+    match kind {
+        START => s.begun(status == 1, body)
+        LINK => s.linked(status, std.text.from_utf8_lossy(body))
+        HINT => s.hinted(status, body)
+        FRAME => s.frame(status, body)
+        PAIRED => {
+            s.pairing = false
+            let words = std.text.from_utf8_lossy(body)
+            // 2: the address is one of the person's own network and not encrypted; they say yes first.
+            if status == 2 { s.insecure = words.clone(); s.sheet = .Some(.Sure { title: "Connect without encryption?", words: "$words isn't on your tailnet and doesn't use https. Anyone on this network could read what is sent.", yes: "Connect", say: .Insecure { host: words.clone() } }) }
+            else { s.why = if status == 0 { "" } else { words.clone() } }
+            if status == 0 { s.write("address", ""); s.write("code", ""); s.places.clear(); s.tab = .Inbox }
+            s.refresh()
+        }
+        // A pairing link was opened or scanned: it fills the page, and the person still presses Connect.
+        LINKED => {
+            s.write("address", std.text.from_utf8_lossy(body))
+            s.why = ""
+            s.talks.clear()
+            s.order(FOLLOW)
+            s.sheet = .None
+            if s.known.hosts.is_empty() { s.places.clear() } else { s.places = [.Pairing] }
+        }
+        AWAKE => s.awake(std.text.from_utf8_lossy(body))
+        BEATS => { s.beat += 1; if s.beat % 8 == 0 || s.pace > 1000 { s.refresh() } }
+        KNOWN => {
+            s.known = std.json.decode_bytes<Known>(body) ?? Known {}
+            s.arrange_hosts()
+        }
+        PICKED => s.picked(body)
+        SHOWN => if id > 0 { s.pictures.insert(std.text.from_utf8_lossy(body), id.to_u32()) }
+        OPENED => { let t = std.text.from_utf8_lossy(body); if !t.is_empty() { s.sheet = .None; s.open(t) } }
+        _ => {}
+    }
+}
+
+/// `nonce`, minutes before UTC, and what was kept, a line each.
+priv fn Phone.begun(mut s: Phone, light: bool, body: [u8]) {
+    let words = std.text.from_utf8_lossy(body)
+    let lines = words.split("\n")
+    if lines.len() < 3 { return }
+    s.nonce = lines[0].clone()
+    let z = lines[1].clone()
+    let n = (std.num.parse_u64(if z.starts_with("-") { z[1..].clone() } else { z.clone() }) ?? 0).to_i64()
+    s.zone = if z.starts_with("-") { 0 - n } else { n }
+    s.kept = std.json.decode<Kept>(lines[2].clone()) ?? Kept {}
+    s.started = true
+    s.dress(light)
+    s.refresh()
+}
+
+/// 0 no computer, 1 joining, 2 live, 3 broken; the body is the computer's id, its name and what went wrong.
+priv fn Phone.linked(mut s: Phone, status: u32, words: str) {
+    let p = words.split("\n")
+    let env = if p.len() > 0 { p[0].clone() } else { "" }
+    if env != s.env { s.moved_over(env) }
+    if p.len() > 1 { s.label = p[1].clone() }
+    match status {
+        0 => s.link = .Unpaired
+        1 => if !(s.link is .Live) { s.link = .Joining }
+        2 => {
+            let lost = !(s.link is .Live)
+            s.link = .Live
+            if lost {
+                if s.channel.is_empty() { s.ask(.Session); s.ask(.Commands); s.ask(.Requests) }
+                s.read_home()
+                if s.talk() is .Some(i) { s.read_talk(i) }
+            }
+        }
+        _ => { s.link = .Broken { why: if p.len() > 2 { p[2].clone() } else { "" } }; s.fresh = false }
+    }
+    s.refresh()
+}
+
+/// Another computer is active: nothing of the one before may show or be answered.
+priv fn Phone.moved_over(mut s: Phone, env: str) {
+    s.env = env.clone()
+    s.rows = []; s.profiles = []; s.map = .None; s.requests = []; s.commands = []
+    s.loaded = false; s.fresh = false; s.reading = false; s.stale = false
+    s.tag_rows = ""; s.tag_map = ""; s.channel = ""
+    s.patches.clear(); s.hidden = std.Set.new(); s.seen = std.Set.new(); s.ledger.clear()
+    s.places.clear(); s.talks.clear(); s.sheet = .None; s.cue = .None; s.busy = std.Set.new()
+    s.catalog = []; s.links = []; s.search = []; s.device_list = []; s.code = ""; s.begin = Begin {}
+    s.link = .Joining
+    if env.is_empty() { return }
+    // What it last said shows before it answers.
+    s.ask(.Home { inbox: "", map: "", kept: true })
+}
+
+pub fn Phone.read_home(mut s: Phone) {
+    if s.reading { s.stale = true; return }
+    s.reading = true
+    s.ask(.Home { inbox: s.tag_rows.clone(), map: s.tag_map.clone() })
+}
+
+pub fn Phone.read_talk(mut s: Phone, i: u64) {
+    if s.talks[i].reading { s.talks[i].stale = true; return }
+    s.talks[i].reading = true
+    let thread = s.talks[i].thread.clone()
+    s.ask(.Talk { thread: thread.clone() })
+    s.ask(.Around { thread, all: !s.talks[i].fresh })
+}
+
+@derive(std.Json) priv struct InboxHint { kind: str = "" }
+
+/// A hint: 1 of Mission Control, 0 of an older computer's inbox; 2 says the stream just opened.
+priv fn Phone.hinted(mut s: Phone, status: u32, body: [u8]) {
+    if status != 1 { s.read_home(); return }
+    let h = std.json.decode_bytes<zlo.client.mission.MissionHintEvent>(body) ?? return
+    if h.present is .Some(d) { s.asked_to(d) }
+    let quiet = h.kind is .Known(.Activity) | .Known(.Present)
+    let verbs = h.verbs()
+    let behind = false
+    if s.map is .Some(m) {
+        behind = h.skips(m.revision)
+        let next = m.clone()
+        for v in verbs { said_by(mut next, v) }
+        next.revision = std.num.max<u64>(next.revision, h.revision)
+        s.map = .Some(move next)
+    }
+    if !quiet || behind { s.read_home(); s.ask(.Requests) } else if !verbs.is_empty() && s.places.is_empty() { s.refresh() }
+}
+
+/// What a working thread does now, on the map as it stands.
+priv fn said_by(mut m: zlo.client.mission.MissionMap, v: zlo.client.mission.MissionLiveVerb) {
+    for i in 0..m.profiles.len() {
+        for k in 0..m.profiles[i].projects.len() {
+            if m.profiles[i].projects[k].lead_thread_id == v.thread_id {
+                if v.activity_seq < m.profiles[i].projects[k].activity_seq { return }
+                m.profiles[i].projects[k].live_verb = .Some(v.verb.clone())
+                m.profiles[i].projects[k].activity_seq = v.activity_seq
+                m.profiles[i].projects[k].plan = v.plan.clone()
+                m.profiles[i].projects[k].pulse = v.pulse
+                return
+            }
+            for j in 0..m.profiles[i].projects[k].tasks.len() {
+                if m.profiles[i].projects[k].tasks[j].thread_id != v.thread_id { continue }
+                if v.activity_seq < m.profiles[i].projects[k].tasks[j].activity_seq { return }
+                m.profiles[i].projects[k].tasks[j].live_verb = .Some(v.verb.clone())
+                m.profiles[i].projects[k].tasks[j].activity_seq = v.activity_seq
+                m.profiles[i].projects[k].tasks[j].plan = v.plan.clone()
+                m.profiles[i].projects[k].tasks[j].pulse = v.pulse
+                return
+            }
+        }
+    }
+}
+
+/// Every open app hears a directive. Only a proposal is for whoever is there; the rest answers what was
+/// just said to Nova, so it counts only in her conversation. Nova never moves the person: it offers.
+priv fn Phone.asked_to(mut s: Phone, d: zlo.client.mission.MissionPresentDirective) {
+    let act = d.action.known()
+    if act is .Some(.ConfirmStart) {
+        let .Some(p) = d.pending_start else { return }
+        if p.prompt.trim_view().is_empty() { return }
+        s.cue = .Some(.Start { profile: p.profile_id.clone(), name: s.name_of(p.profile_id), prompt: p.prompt.clone(), goal: p.goal.clone(), elsewhere: if p.computer is .Some(c) { c != s.env } else { false } })
+        s.sheet = .Some(.Proposal)
+        return
+    }
+    let with_nova = if s.talk() is .Some(i) { s.talks[i].nova } else { false }
+    if !with_nova { return }
+    s.cue = match act {
+        .Some(.FlyToProfile) | .Some(.OpenHistory) => if d.profile_id is .Some(p) { .Some(.Go { words: "Open ${s.name_of(p)}", place: .Some(.Profile { id: p.clone() }), thread: .None, tab: .None }) } else { .Some(.Go { words: "Open the history", place: .None, thread: .None, tab: .Some(.Inbox) }) }
+        .Some(.FlyToProject) | .Some(.OpenSheet) | .Some(.OpenFile) | .Some(.OpenChange) => if d.thread_id is .Some(t) { .Some(.Go { words: match s.row_of(t) { .Some(r) => "Open “${title_of(s.rows[r])}”", .None => "Open the conversation" }, place: .None, thread: .Some(t.clone()), tab: .None }) } else { .None }
+        .Some(.SurfaceDecision) => .Some(.Go { words: "Decide in the inbox", place: .None, thread: .None, tab: .Some(.Inbox) })
+        .Some(.CatchUp) => .Some(.Go { words: "Catch up in the inbox", place: .None, thread: .None, tab: .Some(.Inbox) })
+        .Some(.OpenPlace) => match d.place {
+            .Some(.Known(.Computers)) => .Some(.Go { words: "Open Computers", place: .None, thread: .None, tab: .Some(.Computers) })
+            .Some(.Known(.Activity)) | .Some(.Known(.Agents)) => .Some(.Go { words: "Open the inbox", place: .None, thread: .None, tab: .Some(.Inbox) })
+            _ => .None
+        }
+        .Some(.HoldWords) | .Some(.HoldStart) => .Some(.Note { words: "This phone can't keep that until the other computer is back. Unless ZLO is open on a computer, ask again then." })
+        _ => .None
+    }
+}
+
+/// One live frame, or how its stream stands: 0 a frame, 1 live, 2 joining again, 3 over.
+priv fn Phone.frame(mut s: Phone, status: u32, body: [u8]) {
+    // The first bytes name the conversation, up to a line end.
+    let cut: u64 = 0
+    while cut < body.len() && body[cut] != '\n' { cut += 1 }
+    if cut == body.len() { return }
+    let .Some(i) = s.find(std.text.from_utf8_lossy(body[0..cut])) else { return }
+    if status != 0 {
+        let was = s.talks[i].live
+        s.talks[i].live = status == 1
+        // What came while nobody listened is read, not waited for.
+        if status == 1 && !was && s.talks[i].fresh { s.read_talk(i) }
+        return
+    }
+    s.talks[i].live = true
+    let ev = zlo.client.wire.read_event(std.text.from_utf8_lossy(body[cut + 1..body.len()])) ?? return
+    let gate = ev is .Gate { .. } | .AuthRequired { .. }
+    let done = s.talks[i].t.apply(move ev, s.now)
+    if done.changed { s.talks[i].refresh() }
+    if done.reload_timeline { s.read_talk(i) }
+    if gate { s.ask(.Requests) }
+}
+
+/// Brings the drawn rows up to the transcript and folds its work together. A reply is parsed when it is about to be seen (`ready`).
+pub fn Talk.refresh(mut c: Talk) {
+    let did = c.list.refresh(c.t)
+    if !did.changed && !c.pieces.is_empty() { return }
+    let n = c.list.rows.len()
+    let running = c.t.is_running()
+    let out: Vec<Piece> = []
+    let i: u64 = 0
+    while i < n {
+        let key = c.list.rows[i].key().to_owned()
+        if !is_work(c.list.rows[i]) { out.push(Piece { key, from: i, to: i + 1, work: false }); i += 1; continue }
+        let j = i
+        while j < n && is_work(c.list.rows[j]) { j += 1 }
+        // What goes on now is seen as it happens; what is over is one line.
+        if j == n && running {
+            let keep = std.num.max<u64>(i, if j > 4 { j - 4 } else { 0 })
+            if keep > i { out.push(Piece { key: "work-$key", from: i, to: keep, work: true }) }
+            for k in keep..j { out.push(Piece { key: c.list.rows[k].key().to_owned(), from: k, to: k + 1, work: false }) }
+        } else if j - i < 2 { out.push(Piece { key, from: i, to: j, work: false }) }
+        else { out.push(Piece { key: "work-$key", from: i, to: j, work: true }) }
+        i = j
+    }
+    let keys: Vec<str> = [p.key.clone() for p in out]
+    c.pieces = move out
+    c.feed.sync(keys)
+}
+
+fn is_work(r: zlo.client.transcript.Row) -> bool { r is .Tool { .. } | .Thinking { .. } | .Narration { .. } | .Skills { .. } | .WorkSummary { .. } | .Plan { .. } }
+
+/// Parses what is near the window and not parsed yet, and lets go of what is far. True when a row now reads differently.
+pub fn Talk.ready(mut c: Talk) -> bool {
+    let at = c.feed.shown()
+    let changed = false
+    for p in at.first..at.end {
+        if p >= c.pieces.len() { break }
+        for i in c.pieces[p].from..c.pieces[p].to {
+            if !(c.list.rows[i] is .Assistant { .. }) { continue }
+            let rev = c.list.revs[i]
+            let (key, text, streaming) = match c.list.rows[i] { .Assistant { key, text, streaming } => (key.clone(), text.clone(), streaming), _ => ("", "", false) }
+            if c.docs.get_view_str(key) is .Some(d) && d.rev == rev { continue }
+            c.docs.insert(key, Read { rev, doc: if streaming { zlo.kit.Doc.read_open(text) } else { zlo.kit.Doc.read(text) } })
+            changed = true
+        }
+    }
+    if c.docs.len() > 80 { c.docs.clear(); changed = true }
+    changed
+}
+
+/// Something to do after a while (`WAKE`), by its words.
+priv fn Phone.awake(mut s: Phone, words: str) {
+    if words.starts_with("toast ") {
+        if s.toast is .Some(t) && words == "toast ${t.no}" { s.toast = .None }
+        return
+    }
+    if words.starts_with("search ") {
+        let q = s.typed("search")
+        if words == "search $q" && q.len() > 1 && s.searched != q { s.searched = q.clone(); s.ask(.Search { query: q }) }
+        return
+    }
+    if words.starts_with("talk ") {
+        // A coding agent's own run tells the stream nothing: it is read again while it goes on.
+        if s.find(words[5..].clone()) is .Some(i) && s.talk() == .Some(i) { s.read_talk(i) }
+        return
+    }
+    if words == "home" { s.read_home() }
+}
+
+priv fn Phone.picked(mut s: Phone, body: [u8]) {
+    // name, mime and size, a line each, then the file as base64.
+    let words = std.text.from_utf8_lossy(body)
+    let p = words.split("\n")
+    if p.len() < 4 { return }
+    let f = File { name: p[0].clone(), mime: p[1].clone(), size: std.num.parse_u64(p[2].clone()) ?? 0, data: p[3].clone() }
+    let begins = s.sheet is .Some(.Begin)
+    let at = s.talk()
+    let (n, all): (u64, u64) = if begins { (s.begin.files.len(), total(s.begin.files)) } else if at is .Some(i) { (s.talks[i].files.len(), total(s.talks[i].files)) } else { return }
+    if n >= s.limits.max_count { s.tell("Up to ${s.limits.max_count} files in a message.", true); return }
+    if f.size > s.limits.max_file_bytes { s.tell("${f.name} is larger than ${s.limits.max_file_bytes / 1_048_576} MB.", true); return }
+    if all + f.size > s.limits.max_total_bytes { s.tell("The files are larger than ${s.limits.max_total_bytes / 1_048_576} MB together.", true); return }
+    if begins { s.begin.files.push(move f) } else if at is .Some(i) { s.talks[i].files.push(move f) }
+}
+priv fn total(files: Vec<File>) -> u64 { let n: u64 = 0; for f in files { n += f.size }; n }
+
+/// A job is over.
+pub fn Phone.finished(mut s: Phone, move d: Done) {
+    let .Some(job) = s.asked.remove(d.no) else { return }
+    let Done { env, got, failed, .. } = move d
+    // The person looks at another computer by now.
+    if env != s.env { return }
+    if failed is .Some(f) { s.missed(job, f); return }
+    match move got {
+        .Home { inbox, map, kept } => s.took_home(move inbox, move map, kept)
+        .Session(x) => { s.channel = text(x.session_channel_extension_id); s.limits = x.attachments.clone() }
+        .Talk { page, kept } => if job is .Talk { thread, .. } && s.find(thread) is .Some(i) {
+            if kept && s.talks[i].fresh { return }
+            if page.thread.own_title() is .Some(t) { s.talks[i].title = t.clone() }
+            s.talks[i].t.set_timeline(move page, s.now)
+            s.talks[i].loaded = true
+            s.talks[i].why = ""
+            if !kept {
+                s.talks[i].fresh = true
+                s.talks[i].reading = false
+                if s.talks[i].stale { s.talks[i].stale = false; s.read_talk(i) }
+            }
+            s.talks[i].refresh()
+        }
+        .Earlier(read) => if job is .Earlier { thread, .. } && s.find(thread) is .Some(i) {
+            s.talks[i].older = false
+            let _ = s.talks[i].t.take_earlier([move read], s.now)
+            s.talks[i].refresh()
+        }
+        .Around(a) => if job is .Around { thread, .. } && s.find(thread) is .Some(i) { s.took_around(i, move a) }
+        .Commands(x) => s.commands = x.commands.clone()
+        .Requests(x) => s.requests = [r.clone() for r in x.requests.list if r.status is .Known(.Pending)]
+        .Sent(ack) => s.landed(job, ack)
+        .Command(o) => {
+            let words = if o.rejection is .Some(r) { r.message.clone() } else if o.result is .Some(r) { "${r.title}${if r.lines.is_empty() { "" } else { "\n${std.text.join(r.lines, "\n")}" }}" } else { "Done" }
+            if job is .Command { thread, words: typed } && s.find(thread) is .Some(i) { s.talks[i].t.push_command(typed, o); s.talks[i].refresh(); s.talks[i].feed.to_end(); s.read_talk(i) } else { s.tell(words) }
+            if o.effect is .Some(.Known(.OpenThread { thread_id })) { s.open(thread_id) }
+        }
+        .Inbox(t) => { s.settled_patch(job); s.took_home(move t, .None, false) }
+        .Goal(g) => if s.find(g.thread_id) is .Some(i) { let _ = s.busy.remove("goal"); s.talks[i].around.goal = .Some(move g) } else { s.read_home() }
+        .Thread { id, note } => {
+            match job {
+                .Begin { .. } => { s.begin = Begin {}; s.write("start", ""); s.write("goal", ""); s.sheet = .None; s.open(id); s.read_home() }
+                .Confirm { .. } => { s.cue = .None; s.sheet = .None; s.tell("It is starting on it"); s.read_home() }
+                .Nova { .. } => { let _ = s.busy.remove("nova"); s.open(id); if s.talk() is .Some(i) { s.talks[i].nova = true; s.talks[i].title = "Nova" } }
+                _ => { s.sheet = .None; s.open(id); s.read_home() }
+            }
+            if !note.is_empty() { s.tell(note, true) }
+        }
+        .Queue(q) => {
+            let thread = match job { .Queue { thread, .. } => thread.clone(), _ => "" }
+            if s.find(thread) is .Some(i) { s.talks[i].around.queue = .Some(move q) }
+            let _ = s.busy.remove("queue")
+        }
+        .Lineage(x) => if job is .Lineage { thread } && s.find(thread) is .Some(i) { s.talks[i].lineage = .Some(move x) }
+        .Links(x) => s.links = [l.clone() for l in x.links if !l.revoked]
+        .Route(r) => { let _ = s.busy.remove("route"); if s.find(r.thread_id) is .Some(i) { s.talks[i].around.route = .Some(move r) } else if job is .Route { thread, .. } && s.find(thread) is .Some(i) { s.talks[i].around.route = .Some(move r) }; s.sheet = .None }
+        .Providers(c) => s.catalog = [p.clone() for p in c.providers if p.authenticated && !c.picker.provider_hidden(p.provider)]
+        .Git { view, note } => {
+            let thread = match job { .Git { thread } => thread.clone(), .GitDo { thread, .. } => thread.clone(), _ => "" }
+            let _ = s.busy.remove("git")
+            if s.find(thread) is .Some(i) { s.talks[i].git = .Some(move view); s.talks[i].git_why = "" }
+            if !note.is_empty() { s.tell(note) }
+        }
+        .Diff(p) => s.arrange_diff(p.patch, p.truncated)
+        .Ledger { page, .. } => { for r in page.rows { s.ledger.insert(r.thread_id.clone(), r.clone()) }; s.refresh() }
+        .Search(x) => { s.search = x.threads.clone(); s.arrange_found() }
+        .Profiles(_) => {}
+        .Devices(x) => { s.device_list = x.devices.clone(); s.arrange_devices() }
+        .Code(c) => { s.code = c.code.clone(); s.code_until = c.expires_at.ms; let _ = s.busy.remove("code"); s.arrange_devices() }
+        .Moved(m) => {
+            let to = match job { .Move { to, .. } => to.label.clone(), _ => "" }
+            let _ = s.busy.remove("move")
+            s.tell(if m.notes.is_empty() { "It continues on $to" } else { "It continues on $to. ${std.text.join(m.notes, " ")}" })
+            s.read_home()
+        }
+        .Nothing => s.went_through(job)
+    }
+}
+
+/// What was kept brings its tags along, so a computer where nothing changed since answers with 304 and no body.
+priv fn Phone.took_home(mut s: Phone, move inbox: zlo.client.Tagged<zlo.client.inbox.InboxListResponse>, move map: Option<zlo.client.Tagged<zlo.client.mission.MissionMap>>, kept: bool) {
+    if kept && s.fresh { return }
+    let zlo.client.Tagged { tag, got } = move inbox
+    if got is .Some(_) { for k in s.patches.keys() { if s.patches.get_view_str(k) is .Some(p) && p.sent { let _ = s.patches.remove(k) } } }
+    match move got {
+        .Some(list) => { let zlo.client.inbox.InboxListResponse { rows, profiles, .. } = move list; s.rows = move rows; s.profiles = move profiles; s.loaded = true; s.tag_rows = move tag }
+        .None => {}
+    }
+    match move map {
+        .Some(m) => {
+            let zlo.client.Tagged { tag: seen, got: now } = move m
+            match move now { .Some(x) => { s.map = .Some(move x); s.tag_map = move seen }, .None => {} }
+            if !kept { s.fresh = true }
+        }
+        .None => {}
+    }
+    if !kept {
+        s.reading = false
+        s.hidden = std.Set.new()
+        s.saw()
+        if s.stale { s.stale = false; s.read_home() }
+    }
+    for p in s.profiles { if p.icon_revision is .Some(rev) { let key = "${p.profile_id}@$rev"; if s.pictures.lookup(key) is .None { s.pictures.insert(key.clone(), 0); s.order(PICTURE, key, p.profile_id) } } }
+    s.refresh()
+    if s.talk() is .Some(i) { s.name_talk(i) }
+}
+
+/// Tells the computer the person has its questions before them, so that Nova need not nudge. Once each.
+priv fn Phone.saw(mut s: Phone) {
+    if !s.places.is_empty() || !(s.tab is .Inbox) { return }
+    let new: Vec<(zlo.client.mission.AttentionKind, str)> = []
+    if s.map is .Some(m) { for a in m.attention { if a.seen_at is .None && !s.seen.contains(a.source_ref) && a.kind is .Known(k) { new.push((k, a.source_ref.clone())) } } }
+    for (kind, item) in move new { let _ = s.seen.insert(item.clone()); s.ask(.Seen { kind, item }) }
+}
+
+pub fn Phone.name_talk(mut s: Phone, i: u64) {
+    let thread = s.talks[i].thread.clone()
+    if s.row_of(thread) is .Some(r) {
+        if !s.talks[i].nova { s.talks[i].title = title_of(s.rows[r]) }
+        s.talks[i].profile_id = s.rows[r].profile_id.clone()
+        s.talks[i].profile = s.name_of(s.rows[r].profile_id)
+        s.talks[i].parent = s.rows[r].parent_thread_id.clone()
+    }
+    let next: Vec<str> = []
+    if s.map is .Some(m) {
+        if m.nova_thread_id is .Some(n) && n == thread { s.talks[i].nova = true; s.talks[i].title = "Nova" }
+        for p in m.profiles { for x in p.projects { if x.lead_thread_id == thread { next = x.next.clone() } } }
+    }
+    s.talks[i].next = move next
+}
+
+priv fn Phone.took_around(mut s: Phone, i: u64, move a: Around) {
+    let Around { tasks, drawn, queue, goal, route } = move a
+    if tasks is .Some(_) { s.talks[i].around.tasks = move tasks }
+    match move drawn { .Some(d) => { let _ = s.talks[i].t.set_tasks(move d) }, .None => {} }
+    if goal is .Some(_) { s.talks[i].around.goal = move goal }
+    if route is .Some(_) { s.talks[i].around.route = move route }
+    if queue is .Some(q) && q.external_run() is .Some(_) { s.order(WAKE, "talk ${s.talks[i].thread}", "", 2500) }
+    if queue is .Some(_) { s.talks[i].around.queue = move queue }
+    s.talks[i].refresh()
+}
+
+/// Where a message went.
+priv fn Phone.landed(mut s: Phone, job: Job, ack: zlo.client.wire.SubmitAck) {
+    match job {
+        .Send { thread, words, pending, .. } => {
+            let .Some(i) = s.find(thread) else { return }
+            s.talks[i].sending = false
+            match ack.landed() {
+                .Refused => { s.talks[i].t.drop_pending_user(pending); s.give_back(i, words); s.tell(if ack.notice is .Some(n) { n.clone() } else { "It is busy and didn't take the message." }, true) }
+                .Steered { waiting } => { s.talks[i].t.ack_pending_user(pending); s.talks[i].t.set_pending_steer(pending, .Some(waiting)); s.talks[i].files.clear() }
+                .Queued => { s.talks[i].t.drop_pending_user(pending); s.talks[i].files.clear(); s.tell("Queued for the next turn") }
+                _ => { s.talks[i].t.ack_pending_user(pending); s.talks[i].files.clear() }
+            }
+            s.talks[i].refresh()
+            s.read_talk(i)
+        }
+        .Say { .. } => s.read_home()
+        _ => {}
+    }
+}
+
+/// Words that didn't go stand in the field again, unless the person has begun others.
+priv fn Phone.give_back(mut s: Phone, i: u64, words: str) { if s.talk() == .Some(i) && s.typed("entry").is_empty() { s.write("entry", words) } }
+
+fn Phone.went(mut s: Phone, thread: str) { if s.patches.index_of_str_opt(thread) is .Some(at) { s.patches.with_value_mut(at) { mut p => p.sent = true } } }
+
+priv fn Phone.settled_patch(mut s: Phone, job: Job) {
+    match job {
+        .Mark { thread, .. } | .Delete { thread } => { s.went(thread) }
+        .Settle { threads, .. } => for t in threads { s.went(t) }
+        _ => {}
+    }
+}
+
+priv fn Phone.went_through(mut s: Phone, job: Job) {
+    match job {
+        .Settle { .. } | .Delete { .. } => { s.settled_patch(job); s.read_home() }
+        .Gate { thread, .. } | .Answer { thread, .. } | .Stop { thread, .. } | .Retry { thread, .. } | .CancelTask { thread, .. } => { s.read_home(); if s.find(thread) is .Some(i) { s.read_talk(i) } }
+        .Request { .. } => { let _ = s.busy.remove("request"); s.write("secret", ""); s.ask(.Requests); s.read_home() }
+        .Offload { .. } => { s.sheet = .None; s.tell("Sent. Its result comes back here."); if s.talk() is .Some(i) { s.read_talk(i) } }
+        .Keep { .. } => { s.write("rule", ""); s.read_home() }
+        .Drop { .. } | .Read { .. } => s.read_home()
+        _ => {}
+    }
+}
+
+/// A job that didn't get through: what showed at once comes back, with the reason.
+priv fn Phone.missed(mut s: Phone, job: Job, f: zlo.client.Failure) {
+    let why = f.message.clone()
+    match job {
+        .Home { kept, .. } => { if kept { return }; s.reading = false; s.stale = false; if !(f.kind is .NotThere) { s.order(WAKE, "home", "", 5000) }; s.refresh() }
+        .Session | .Commands | .Requests | .Seen { .. } | .Around { .. } | .Lineage { .. } | .Links | .Read { .. } | .Ledger { .. } | .Search { .. } | .Profiles => {}
+        .Talk { thread, kept } => if !kept && s.find(thread) is .Some(i) {
+            s.talks[i].reading = false; s.talks[i].stale = false
+            if !s.talks[i].loaded { s.talks[i].why = why }
+        }
+        .Earlier { thread, .. } => { if s.find(thread) is .Some(i) { s.talks[i].older = false }; s.tell("The earlier messages could not be read.", true) }
+        .Send { thread, words, pending, .. } => {
+            if s.find(thread) is .Some(i) { s.talks[i].sending = false; s.talks[i].t.drop_pending_user(pending); s.talks[i].refresh(); s.give_back(i, words) }
+            s.tell("Not sent: $why", true)
+        }
+        .Begin { .. } => { s.begin.sending = false; s.begin.why = why }
+        .Gate { thread, gate, .. } => { s.hidden = std.Set.new(); if s.find(thread) is .Some(i) { s.talks[i].t.clear_gate_resolving(gate); s.talks[i].refresh() }; s.tell("Your answer didn't get through: $why", true); s.read_home() }
+        .Answer { thread, gate, .. } => { s.hidden = std.Set.new(); if s.find(thread) is .Some(i) { s.talks[i].t.clear_question_sending(gate); s.talks[i].refresh() }; s.tell("Your answer didn't get through: $why", true); s.read_home() }
+        .Stop { thread, .. } => { if s.find(thread) is .Some(i) { s.talks[i].t.clear_stop_requested(); s.talks[i].refresh() }; s.tell("It could not be stopped: $why", true) }
+        .Mark { thread, .. } | .Delete { thread } => { let _ = s.patches.remove(thread); s.tell("That didn't get through: $why", true); s.refresh() }
+        .Settle { threads, .. } => { for t in threads { let _ = s.patches.remove(t) }; s.tell("That didn't get through: $why", true); s.refresh() }
+        .Git { thread } => { let _ = s.busy.remove("git"); if s.find(thread) is .Some(i) { s.talks[i].git_why = why } }
+        .Diff { .. } => { s.arrange_diff("", false); s.tell(why, true) }
+        _ => { s.busy = std.Set.new(); s.hidden = std.Set.new(); s.tell(why, true); s.refresh() }
+    }
+}

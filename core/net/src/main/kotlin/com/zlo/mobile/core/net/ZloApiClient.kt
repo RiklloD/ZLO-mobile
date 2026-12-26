@@ -644,6 +644,38 @@ class ZloApiClient(
 
     // ---------------------------------------------------------------- plumbing
 
+    /** An answer as it came: [tag] is its ETag. */
+    class Raw(val status: Int, val body: ByteArray, val tag: String, val retryAfter: Int?)
+
+    /**
+     * One call as it is, for a caller with types of its own (`:blood`). [path] is already encoded; with
+     * [have], the tag of what is held, an unchanged answer is a 304 without a body.
+     */
+    suspend fun raw(t: ApiTarget, method: String, path: String, kind: String, body: ByteArray, have: String, timeoutMillis: Long): Raw {
+        require(path.startsWith("/api/")) { "not a path of the gateway" }
+        val sent = if (method == "GET" || (method == "DELETE" && body.isEmpty())) null else body.toRequestBody(kind.ifEmpty { "application/json" }.toMediaType())
+        val request = Request.Builder()
+            .url(t.baseUrl.trimEnd('/') + path)
+            .method(method, sent)
+            .header("Accept", "application/json")
+            .apply {
+                if (have.isNotEmpty()) header("If-None-Match", have)
+                if (!t.token.isNullOrEmpty()) header("Authorization", "Bearer ${t.token}")
+            }
+            .build()
+        // The usual client waits 30 seconds; only what may take longer gets one of its own, on the same sockets.
+        val client = if (timeoutMillis <= 30_000L) http else http.newBuilder().readTimeout(timeoutMillis, TimeUnit.MILLISECONDS).writeTimeout(timeoutMillis, TimeUnit.MILLISECONDS).build()
+        val raw = try {
+            client.newCall(request).await().use {
+                Raw(it.code, it.body?.bytes() ?: ByteArray(0), it.header("ETag").orEmpty(), it.header("Retry-After")?.trim()?.toIntOrNull())
+            }
+        } catch (e: Throwable) {
+            throw ZloErrors.from(e, request.url.host)
+        }
+        if (raw.status == 401) throw ZloErrors.fromStatus(401, "", null)
+        return raw
+    }
+
     private suspend fun <T> call(
         t: ApiTarget,
         method: String,

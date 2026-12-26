@@ -1,0 +1,377 @@
+/// A conversation: what was said and done, what it waits for, and the composer.
+namespace zlo.phone
+
+fn talk(s: Phone, mut v: ui.View<Msg>, c: Talk) {
+    let p = s.l.p
+    let under = if !(s.link is .Live) { "Not connected" } else if c.parent is .Some(_) { "Task of another conversation" } else { c.profile.clone() }
+    bar(s, mut v, c.title, if c.nova { "" } else { under }) { mut v =>
+        if c.parent is .Some(up) { tool(s, mut v, "up", "Open the conversation it belongs to", zlo.kit.glyphs.CORNER_LEFT_UP, p.muted, .Open { thread: up.clone() }) }
+        let live = if c.around.tasks is .Some(t) { t.tasks.find_index({ x => x.is_live() }) is .Some(_) } else { false }
+        tool(s, mut v, "look", "Tasks, queue and Git", zlo.kit.glyphs.FOLDER_TREE, if live { p.warning } else { p.text }, .Show { sheet: .Inspect { thread: c.thread.clone() } }, 19.0)
+        tool(s, mut v, "more", "More", zlo.kit.glyphs.ELLIPSIS, p.text, .Show { sheet: .Actions { thread: c.thread.clone() } }, 19.0)
+    }
+    zlo.kit.hairline(mut v, "rule", p.border.on(p.bg))
+    if c.pieces.is_empty() {
+        v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center, pad: ui.Insets.xy(GUTTER + 12.0, 0.0) }) { mut v =>
+            words(s, mut v, "none", if !c.why.is_empty() { c.why } else if c.fresh { "No messages yet" } else { "Loading…" }, set(15.0, 22.0, p.muted), s.w - 2.0 * GUTTER - 24.0)
+            if !c.why.is_empty() { push(s, mut v, "again", "Try again", .Plain, false, .Again, zlo.kit.glyphs.REFRESH_CW) }
+        }
+    } else {
+        zlo.kit.feed(mut v, "list", c.feed) { mut v, i =>
+            if i >= c.pieces.len() { return }
+            if s.stamp_talk(c, i) is .Some(rev) { v.col_rev("m", rev, ui.Box { w: .Fill, h: .Hug }) { mut v => piece(s, mut v, c, i) } } else { piece(s, mut v, c, i) }
+        }
+        v.on_input { move e => if e.kind is .Wheel { dx, dy, .. } { .Send(Msg.Turn { dx, dy }) } else { .Pass } }
+    }
+    foot(s, mut v, c)
+}
+
+fn piece(s: Phone, mut v: ui.View<Msg>, c: Talk, i: u64) {
+    let b = c.pieces[i]
+    v.col("in", ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, if i == 0 { 16.0 } else { gap(c, i) }, GUTTER, if i + 1 == c.pieces.len() { 14.0 } else { 0.0 }) }) { mut v =>
+        if b.work { work_row(s, mut v, c, b, s.w - 2.0 * GUTTER) } else { row(s, mut v, c, c.list.rows[b.from], s.w - 2.0 * GUTTER) }
+    }
+}
+
+fn gap(c: Talk, i: u64) -> f32 {
+    let a = c.pieces[i - 1].from
+    let b = c.pieces[i].from
+    if c.list.rows[a] is .User { .. } || c.list.rows[b] is .User { .. } { 18.0 } else if is_work(c.list.rows[a]) && is_work(c.list.rows[b]) { 0.0 } else { 10.0 }
+}
+
+/// Finished work as one line, which opens to all of it.
+fn work_row(s: Phone, mut v: ui.View<Msg>, c: Talk, b: Piece, w: f32) {
+    let open = c.open.lookup(b.key) ?? false
+    let (tools, bad): (u64, u64) = (0, 0)
+    for i in b.from..b.to { if c.list.rows[i] is .Tool { status, .. } { tools += 1; if status is .Failed { bad += 1 } } }
+    let words = if tools == 0 { "Thought about it" } else if bad > 0 { "$tools steps, $bad failed" } else if tools == 1 { "1 step" } else { "$tools steps" }
+    folded(s, mut v, b.key, zlo.kit.glyphs.LIST_CHECKS, words, open, true, s.l.p.faint)
+    if open { v.col("all", ui.Box { w: .Fill, h: .Hug, pad: pad(6.0, 0.0, 0.0, 0.0) }) { mut v => for i in b.from..b.to { v.col_at("r", i, ui.Box { w: .Fill, h: .Hug }) { mut v => row(s, mut v, c, c.list.rows[i], w - 6.0) } } } }
+}
+
+fn folded(s: Phone, mut v: ui.View<Msg>, key: str, glyph: str, words: str, open: bool, more: bool, ink: ui.Color) {
+    let p = s.l.p
+    v.row("line", ui.Box { style: v.style(press(s, 8.0)), w: .Fill, h: fixed(s.l.rem(38.0)), gap: 10.0, align: .Center }) { mut v =>
+        if more { v.on_click(.Fold { key: key.clone() }) }
+        zlo.kit.icon(mut v, "i", glyph, 14.0, ink)
+        zlo.kit.line_fill(mut v, s.l, "t", words, set(14.0, 20.0, p.muted))
+        if more { zlo.kit.icon(mut v, "c", if open { zlo.kit.glyphs.CHEVRON_UP } else { zlo.kit.glyphs.CHEVRON_DOWN }, 15.0, p.faint) }
+    }
+}
+
+fn opens(s: Phone, mut v: ui.View<Msg>, c: Talk, key: str, glyph: str, title: str, more: str, ink: ui.Color, w: f32, mono: bool = false) {
+    let open = c.open.lookup(key) ?? false
+    folded(s, mut v, key, glyph, title, open, !more.is_empty(), ink)
+    if open && !more.is_empty() { words(s, mut v, "more", more, set(13.0, 20.0, s.l.p.muted, if mono { zlo.kit.MONO } else { zlo.kit.SANS }), w, 80); zlo.kit.gap_h(mut v, "g", 8.0) }
+}
+
+fn row(s: Phone, mut v: ui.View<Msg>, c: Talk, r: zlo.client.transcript.Row, w: f32) {
+    let p = s.l.p
+    match r {
+        .User { text, pending, attachments, steer, scheduled, .. } => {
+            let said = zlo.client.transcript.readable(text, attachments)
+            v.col("user", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .End }) { mut v =>
+                if scheduled is .Some(n) { zlo.kit.line(mut v, s.l, "by", n, set(12.0, 17.0, p.faint)) }
+                if steer is .Some(m) && !m.continues { zlo.kit.line(mut v, s.l, "steer", if m.waiting { "Steer · waiting to be read" } else { "Steer" }, set(12.0, 17.0, p.faint)) }
+                if !said.is_empty() {
+                    let laid = zlo.kit.lay(mut v, s.l, [zlo.kit.Span { text: said.clone(), pt: s.l.rem(16.0), ink: p.text }], w * 0.86 - 28.0, s.l.rem(23.0))
+                    v.col("b", ui.Box { style: v.style(ui.Style { bg: .Some(p.raised), pressed_bg: .Some(zlo.kit.tint(p.raised, p.text, 0.08)), radius: 18.0, opacity: if pending { 0.7 } else { 1.0 } }), w: .Hug, h: .Hug, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                        words(s, mut v, "t", said, set(16.0, 23.0, p.text), std.f32.ceil(laid.w) + 1.0)
+                    }
+                }
+                for i in 0..attachments.len() { v.row_at("f", i, ui.Box { w: .Hug, h: fixed(30.0), gap: 7.0, align: .Center }) { mut v => zlo.kit.icon(mut v, "i", zlo.kit.glyphs.PAPERCLIP, 13.0, p.muted); zlo.kit.line(mut v, s.l, "t", attachments[i].filename, set(13.0, 18.0, p.muted)) } }
+            }
+        }
+        .Assistant { key, text, streaming } => {
+            match c.docs.get_view_str(key) {
+                .Some(d) => zlo.kit.document(mut v, s.l, "doc", d.doc, zlo.kit.DocLook { pt: 16.0, line_h: 25.0, live: false, link: .Some(p.accent), h1: zlo.kit.Measure { pt: 22.0, line: 30.0 }, h2: zlo.kit.Measure { pt: 19.0, line: 27.0 }, h3: zlo.kit.Measure { pt: 16.0, line: 24.0 }, ..s.l.reading(w) }, { move what => Msg.Say { what } })
+                .None => words(s, mut v, "t", text, set(16.0, 25.0, p.text), w)
+            }
+            if !streaming { v.row("acts", ui.Box { w: .Fill, h: fixed(34.0) }) { mut v => v.row("c", ui.Box { style: v.style(press(s, 8.0)), w: fixed(34.0), h: .Fill, align: .Center }) { mut v => v.on_click(.CopyText { words: text.clone() }); zlo.kit.icon(mut v, "i", zlo.kit.glyphs.COPY, 14.0, p.faint) } } }
+        }
+        .Thinking { key, text } => opens(s, mut v, c, key, zlo.kit.glyphs.SPARKLES, "Thought", text, p.faint, w)
+        .Narration { text, .. } => { words(s, mut v, "t", text, set(15.0, 22.0, p.muted), w); zlo.kit.gap_h(mut v, "g", 6.0) }
+        .Tool { key, title, detail, status, reason } => {
+            let ink = match status { .Failed => p.danger, .Running => p.warning, _ => p.faint }
+            let more = text(detail)
+            if reason is .Some(x) && !x.is_empty() { more = if more.is_empty() { x.clone() } else { "$x\n\n$more" } }
+            if c.t.tool_output(key) is .Some(o) && !o.body.is_empty() { more = "$more\n\n${o.body}" }
+            opens(s, mut v, c, key, if status is .Failed { zlo.kit.glyphs.TRIANGLE_ALERT } else { zlo.kit.glyphs.SQUARE_TERMINAL }, title.replace("builtin.", ""), more, ink, w, true)
+        }
+        .Skills { names, .. } => folded(s, mut v, "", zlo.kit.glyphs.BOOK_OPEN, if names.len() == 1 { "Read the skill ${names[0]}" } else { "Read ${names.len()} skills" }, false, false, p.faint)
+        .WorkSummary { text, .. } | .System { text, .. } => words(s, mut v, "t", text, set(14.0, 21.0, p.muted), w)
+        .Subagent { task, preview, .. } => {
+            let live = task.status is .Known(x) && x.is_live()
+            v.row("task", ui.Box { style: v.style(ui.Style { bg: .Some(p.card), pressed_bg: .Some(p.raised), border_w: 1.0, border: .Some(p.border.on(p.bg)), radius: 12.0 }), w: .Fill, h: .Hug, min_h: 48.0, gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+                if task.child_thread_id is .Some(id) { v.on_click(.Open { thread: id.clone() }) }
+                if live { dots(s, mut v, "m", 14.0, p.warning) } else { zlo.kit.icon(mut v, "m", if task.status is .Known(.Failed) { zlo.kit.glyphs.CIRCLE_X } else { zlo.kit.glyphs.CIRCLE_CHECK }, 15.0, if task.status is .Known(.Failed) { p.danger } else { p.faint }) }
+                v.col("w", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                    zlo.kit.line_fill(mut v, s.l, "t", if task.title.is_empty() { "Task" } else { task.title }, set(14.0, 20.0, p.text, zlo.kit.SANS_MEDIUM))
+                    if preview is .Some(x) && !x.is_empty() { zlo.kit.line_fill(mut v, s.l, "p", x, set(13.0, 18.0, p.muted)) }
+                }
+                if task.child_thread_id is .Some(_) { zlo.kit.icon(mut v, "e", zlo.kit.glyphs.CHEVRON_RIGHT, 15.0, p.faint) }
+            }
+        }
+        // One answered elsewhere, or before the page was read, left its result in the work itself.
+        .Gate { headline, state, .. } => if state is .Closed(.Some(d)) {
+            let said = match d { .Approve { .. } => "Approved", .Decline => "Declined" }
+            folded(s, mut v, "", zlo.kit.glyphs.SHIELD_CHECK, "$said · $headline", false, false, p.faint)
+        }
+        .Question { form, state, .. } => if state is .Closed(_) { folded(s, mut v, "", zlo.kit.glyphs.MESSAGES_SQUARE, "Answered · ${if form.message is .Some(m) { m.clone() } else if form.fields.is_empty() { "a question" } else { form.fields[0].label.clone() }}", false, false, p.faint) }
+        .FixIt { text, .. } => words(s, mut v, "t", text, set(14.0, 21.0, p.warning), w)
+        .SteerNotice { title, text, words: own, .. } => v.col("n", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            words(s, mut v, "t", "$title. $text", set(14.0, 21.0, p.warning), w)
+            push(s, mut v, "back", "Put it back in the field", .Plain, false, .PutBack { words: own.clone() })
+        }
+        .RunNotice { run_id, text, failed, retryable, .. } => v.col("n", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            words(s, mut v, "t", text, set(14.0, 21.0, if failed { p.danger } else { p.muted }), w)
+            if retryable { push(s, mut v, "retry", "Try again", .Plain, false, .Retry { run: run_id.clone() }, zlo.kit.glyphs.REFRESH_CW) }
+        }
+        .Command { input, title, fields, lines, failed, .. } => v.col("cmd", ui.Box { style: v.style(ui.Style { bg: .Some(p.card), radius: 12.0 }), w: .Fill, h: .Hug, gap: 4.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            zlo.kit.line_fill(mut v, s.l, "i", input, set(12.0, 17.0, p.faint, zlo.kit.MONO))
+            if !title.is_empty() { words(s, mut v, "t", title, set(15.0, 21.0, if failed { p.danger } else { p.text }, zlo.kit.SANS_MEDIUM), w - 24.0) }
+            for i in 0..fields.len() { words(s, mut v, "f$i", "${fields[i].label}: ${fields[i].value}", set(14.0, 20.0, p.muted), w - 24.0) }
+            for i in 0..lines.len() { words(s, mut v, "l$i", lines[i], set(14.0, 20.0, p.muted), w - 24.0) }
+        }
+        .Plan { plan, .. } => v.col("plan", ui.Box { style: v.style(ui.Style { bg: .Some(p.card), radius: 12.0 }), w: .Fill, h: .Hug, gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            let (done, all) = plan.progress()
+            zlo.kit.line(mut v, s.l, "h", "Plan · $done of $all", set(13.0, 18.0, p.muted, zlo.kit.SANS_MEDIUM))
+            for i in 0..plan.entries.len() {
+                let e = plan.entries[i]
+                v.row_at("e", i, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    v.col("i", ui.Box { w: .Hug, h: .Hug, pad: pad(0.0, 3.0, 0.0, 0.0) }) { mut v => zlo.kit.icon(mut v, "g", match e.status { .Completed => zlo.kit.glyphs.CIRCLE_CHECK, .InProgress => zlo.kit.glyphs.CIRCLE_DASHED, _ => zlo.kit.glyphs.CIRCLE }, 14.0, match e.status { .Completed => p.success, .InProgress => p.warning, _ => p.faint }) }
+                    zlo.kit.para(mut v, s.l, "t", e.content, set(14.0, 20.0, if e.status is .Completed { p.muted } else { p.text }))
+                }
+            }
+        }
+        .Delegated { .. } | .Gap { .. } => {}
+    }
+}
+
+/// A card over the composer.
+fn card(s: Phone, mut v: ui.View<Msg>, key: str, icon: str, kind: str, body: |mut ui.View<Msg>| -> ()) {
+    let p = s.l.p
+    let st = v.style(ui.Style { bg: .Some(p.card), border_w: 1.0, border: .Some(p.border_strong.on(p.bg)), radius: 16.0, clip_children: true })
+    v.col(key, ui.Box { style: st, w: .Fill, h: .Hug, max_h: std.num.max<f32>(s.h * 0.5 - s.bottom * 0.4, 200.0) }) { mut v =>
+        v.scroll("s", ui.Box { w: .Fill, h: .Hug, gap: 9.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            v.row("k", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v => zlo.kit.icon(mut v, "i", icon, 15.0, p.accent); zlo.kit.line(mut v, s.l, "t", kind, set(13.0, 18.0, p.accent, zlo.kit.SANS_MEDIUM)) }
+            body(mut v)
+        }
+    }
+}
+
+/// What the conversation waits for, over the composer: a yes, an answer, a secret or a check.
+fn waits(s: Phone, mut v: ui.View<Msg>, c: Talk, w: f32) {
+    let p = s.l.p
+    if c.waits_on() is .Some(at) {
+        match c.list.rows[at] {
+            .Gate { run_id, gate_ref, kind, headline, body, allow_always, state, reason, auth, .. } => {
+                card(s, mut v, "gate", zlo.kit.glyphs.SHIELD_CHECK, if kind is .Auth { "Sign-in needed" } else { "Approval needed" }) { mut v =>
+                    words(s, mut v, "h", headline, set(16.0, 22.0, p.text, zlo.kit.SANS_SEMIBOLD), w)
+                    if reason is .Some(x) && !x.is_empty() { words(s, mut v, "why", x, set(14.0, 20.0, p.muted), w) }
+                    if body is .Some(x) && !x.is_empty() { exactly(s, mut v, gate_ref, x, w) }
+                    if kind is .Auth {
+                        if auth is .Some(a) && a.challenge is .OAuth { url } && url is .Some(url) { push(s, mut v, "open", "Open the sign-in page", .Strong, true, .Say { what: .Link { href: url.clone() } }, zlo.kit.glyphs.EXTERNAL_LINK) }
+                        else { zlo.kit.para(mut v, s.l, "there", "Finish this sign-in in ZLO on the computer.", set(14.0, 20.0, p.muted)) }
+                    }
+                    if state is .Resolving(_) { zlo.kit.line(mut v, s.l, "wait", "Sending your answer…", set(14.0, 30.0, p.muted)) } else {
+                        if c.reason { input(s, mut v, "reason", "What should it do instead?") }
+                        v.row("a", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                            push(s, mut v, "no", if c.reason && !s.typed("reason").is_empty() { "Decline and say so" } else { "Decline" }, .Plain, true, .Gate { run: run_id.clone(), gate: gate_ref.clone(), yes: false, always: false })
+                            if !(kind is .Auth) { push(s, mut v, "yes", "Approve", .Plain, true, .Gate { run: run_id.clone(), gate: gate_ref.clone(), yes: true, always: false }) }
+                        }
+                        v.row("b", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                            if !c.reason { push(s, mut v, "instead", "Say what to do instead", .Quiet, false, .Reason) }
+                            v.space()
+                            if allow_always { push(s, mut v, "always", "Always allow", .Quiet, false, .Gate { run: run_id.clone(), gate: gate_ref.clone(), yes: true, always: true }) }
+                        }
+                    }
+                }
+            }
+            .Question { run_id, gate_ref, form, state, .. } => {
+                card(s, mut v, "form", zlo.kit.glyphs.MESSAGES_SQUARE, "Question") { mut v =>
+                    if form.message is .Some(m) && !m.is_empty() { words(s, mut v, "m", m, set(15.0, 21.0, p.text), w) }
+                    for i in 0..form.fields.len() { v.col_at("q", i, ui.Box { w: .Fill, h: .Hug, gap: 7.0 }) { mut v => question(s, mut v, c, form.fields[i], i + 1 == form.fields.len(), w) } }
+                    if state is .Sending(_) { zlo.kit.line(mut v, s.l, "wait", "Sending your answer…", set(14.0, 30.0, p.muted)) } else {
+                        v.row("a", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                            push(s, mut v, "no", "Skip", .Plain, true, .Answer { run: run_id.clone(), gate: gate_ref.clone(), yes: false })
+                            push(s, mut v, "yes", "Answer", .Strong, true, .Answer { run: run_id.clone(), gate: gate_ref.clone(), yes: true })
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        return
+    }
+    for r in s.requests {
+        if r.thread_id != c.thread { continue }
+        match r.kind {
+            .Secret { label, reason, fields, .. } => card(s, mut v, "secret", zlo.kit.glyphs.KEY_ROUND, "Secret requested") { mut v =>
+                words(s, mut v, "h", label, set(16.0, 22.0, p.text, zlo.kit.SANS_SEMIBOLD), w)
+                if !reason.is_empty() { words(s, mut v, "why", reason, set(14.0, 20.0, p.muted), w) }
+                if fields.len() > 1 { zlo.kit.para(mut v, s.l, "many", "It asks for ${fields.len()} values. Fill them in on the computer.", set(14.0, 20.0, p.muted)) }
+                else { input(s, mut v, "secret", label) }
+                v.row("a", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    push(s, mut v, "no", "Decline", .Plain, true, .Secret { id: r.request_id.clone(), yes: false })
+                    if fields.len() < 2 { push(s, mut v, "yes", "Send", .Strong, true, .Secret { id: r.request_id.clone(), yes: true }, "", s.fields[s.ix("secret")].e.value.is_empty()) }
+                }
+            }
+            .EnvironmentLink { hint, environment_id, .. } => card(s, mut v, "linked", zlo.kit.glyphs.LAPTOP, "Another computer requested") { mut v =>
+                words(s, mut v, "h", if hint is .Some(h) { "Let it use $h?" } else { "Let it use another computer?" }, set(16.0, 22.0, p.text, zlo.kit.SANS_SEMIBOLD), w)
+                if environment_id is .None { zlo.kit.para(mut v, s.l, "u", "That computer isn't linked yet. Link it in ZLO on the computer.", set(14.0, 20.0, p.muted)) }
+                v.row("a", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    push(s, mut v, "no", "Decline", .Plain, true, .LinkIt { id: r.request_id.clone(), yes: false })
+                    if environment_id is .Some(_) { push(s, mut v, "yes", "Allow", .Plain, true, .LinkIt { id: r.request_id.clone(), yes: true }) }
+                }
+            }
+        }
+        return
+    }
+    if c.around.goal is .Some(g) && g.goal is .Some(x) && x.check is .Some(k) && k.status is .Known(.Failed) | .Known(.NeedsYou) {
+        card(s, mut v, "goal", zlo.kit.glyphs.TARGET, "The goal's check failed") { mut v =>
+            words(s, mut v, "h", x.objective, set(15.0, 21.0, p.text, zlo.kit.SANS_MEDIUM), w, 3)
+            if k.output_tail is .Some(o) && !o.is_empty() { exactly(s, mut v, "check", o, w) }
+            v.row("a", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                push(s, mut v, "no", "Stop trying", .Plain, true, .Check { again: false })
+                push(s, mut v, "yes", "Run it again", .Plain, true, .Check { again: true })
+            }
+        }
+    }
+}
+
+fn question(s: Phone, mut v: ui.View<Msg>, c: Talk, f: zlo.client.wire.QuestionField, last: bool, w: f32) {
+    let p = s.l.p
+    words(s, mut v, "l", f.label, set(16.0, 22.0, p.text, zlo.kit.SANS_SEMIBOLD), w)
+    if f.description is .Some(d) && !d.is_empty() { words(s, mut v, "d", d, set(14.0, 20.0, p.muted), w) }
+    let picked = c.picks.get_cloned_str(f.id) ?? []
+    match f.kind {
+        .Choice { options, multi, allow_other, .. } => {
+            for i in 0..options.len() { option(s, mut v, i, options[i].label, text(options[i].description), options[i].recommended, picked.contains(options[i].label), .Choose { field: f.id.clone(), option: options[i].label.clone(), many: multi }) }
+            if allow_other && last { input(s, mut v, "other", "Or in your own words") }
+        }
+        .Boolean { .. } => { option(s, mut v, 0, "Yes", "", false, picked.contains("Yes"), .Choose { field: f.id.clone(), option: "Yes", many: false }); option(s, mut v, 1, "No", "", false, picked.contains("No"), .Choose { field: f.id.clone(), option: "No", many: false }) }
+        .Text { .. } | .Number { .. } => if last { input(s, mut v, "other", "Your answer") } else { zlo.kit.para(mut v, s.l, "there", "Answer this one in ZLO on the computer.", set(13.0, 18.0, p.accent)) }
+    }
+}
+
+fn option(s: Phone, mut v: ui.View<Msg>, i: u64, label: str, detail: str, best: bool, on: bool, move msg: Msg) {
+    let p = s.l.p
+    v.row_at("o", i, ui.Box { style: v.style(ui.Style { border_w: 1.0, border: .Some(if on { p.text } else { p.border_strong.on(p.card) }), pressed_bg: .Some(p.raised), radius: 11.0, bg: .Some(if on { p.raised } else { ui.Color.clear() }) }), w: .Fill, h: .Hug, min_h: 46.0, gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 7.0) }) { mut v =>
+        v.on_click(move msg)
+        v.col("w", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            zlo.kit.para(mut v, s.l, "t", label, set(15.0, 21.0, p.text, zlo.kit.SANS_MEDIUM))
+            if !detail.is_empty() { zlo.kit.para(mut v, s.l, "d", detail, set(13.0, 18.0, p.muted)) }
+        }
+        if on { zlo.kit.icon(mut v, "c", zlo.kit.glyphs.CHECK, 16.0, p.text) } else if best { zlo.kit.line(mut v, s.l, "b", "Recommended", set(12.0, 16.0, p.muted)) }
+    }
+}
+
+/// The model a conversation runs on, in a pill that opens the picker.
+fn model_pill(s: Phone, mut v: ui.View<Msg>, thread: str, provider: str, model: str, effort: str) {
+    let p = s.l.p
+    v.row("model", ui.Box { style: v.style(ui.Style { bg: .Some(p.raised), pressed_bg: .Some(zlo.kit.tint(p.raised, p.text, 0.1)), radius: 17.0 }), w: .Hug, h: fixed(s.l.rem(34.0)), max_w: s.w * 0.55, gap: 7.0, align: .Center, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
+        v.on_click(.Show { sheet: .Models { thread: thread.clone() } })
+        if !provider.is_empty() { logo(s, mut v, "l", provider, 14.0) }
+        zlo.kit.line(mut v, s.l, "m", if model.is_empty() { "Model" } else { model_name(model) }, set(13.0, 18.0, p.text, zlo.kit.SANS_MEDIUM))
+        if !effort.is_empty() { zlo.kit.line(mut v, s.l, "e", "· ${named(effort)}", set(13.0, 18.0, p.muted)) }
+        zlo.kit.icon(mut v, "c", zlo.kit.glyphs.CHEVRON_DOWN, 13.0, p.muted)
+    }
+}
+
+/// "claude-opus-5-5" as "Opus 5.5"; a name it does not know stays as it is.
+pub fn model_name(id: str) -> str {
+    let parts = id.split("/")
+    let last = parts[parts.len() - 1].clone()
+    if !last.starts_with("claude-") { return last }
+    let w = last.split("-")
+    if w.len() < 3 { return last }
+    let out = named(w[1])
+    for i in 2..w.len() { if w[i].len() > 2 { break }; out = if i == 2 { "$out ${w[i]}" } else { "$out.${w[i]}" } }
+    out
+}
+
+pub fn named(word: str) -> str { if word.is_empty() { "" } else if word == "xhigh" { "Extra high" } else { let n = std.text.next_grapheme(word, 0); "${word[0..n].upper()}${word[n..]}" } }
+
+fn files(s: Phone, mut v: ui.View<Msg>, all: Vec<File>) {
+    let p = s.l.p
+    for i in 0..all.len() {
+        v.row_at("file", i, ui.Box { w: .Fill, h: fixed(38.0), gap: 8.0, align: .Center, pad: pad(10.0, 0.0, 0.0, 0.0) }) { mut v =>
+            zlo.kit.icon(mut v, "i", if all[i].mime.starts_with("image/") { zlo.kit.glyphs.IMAGE } else { zlo.kit.glyphs.FILE }, 15.0, p.muted)
+            zlo.kit.line_fill(mut v, s.l, "n", all[i].name, set(14.0, 20.0, p.text))
+            tool(s, mut v, "x", "Remove ${all[i].name}", zlo.kit.glyphs.CLOSE, p.muted, .Unattach { ix: i }, 15.0)
+        }
+    }
+}
+
+fn foot(s: Phone, mut v: ui.View<Msg>, c: Talk) {
+    let p = s.l.p
+    let busy = c.t.is_running() || (if c.around.queue is .Some(q) { q.running } else { false })
+    let w = s.w - 48.0
+    v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: 7.0, pad: pad(10.0, 4.0, 10.0, 8.0 + s.bottom) }) { mut v =>
+        if s.cue is .Some(cue) && !(cue is .Start { .. }) {
+            match cue {
+                .Go { words, .. } => push(s, mut v, "cue", words, .Plain, true, .Cue, zlo.kit.glyphs.SPARKLES)
+                .Note { words } => zlo.kit.para(mut v, s.l, "cue", words, set(13.0, 19.0, p.muted))
+                _ => {}
+            }
+        }
+        if busy {
+            v.row("work", ui.Box { w: .Fill, h: fixed(40.0), gap: 10.0, align: .Center, pad: pad(10.0, 0.0, 0.0, 0.0) }) { mut v =>
+                dots(s, mut v, "spin", 15.0, p.warning)
+                let since: Option<i64> = if s.row_of(c.thread) is .Some(r) { s.rows[r].working_since } else { .None }
+                zlo.kit.line(mut v, s.l, "t", if c.t.is_stopping() { "Stopping…" } else if c.waits_on() is .Some(_) { "Waiting for you" } else { "Working" }, set(14.0, 20.0, p.muted))
+                if since is .Some(at) { zlo.kit.line(mut v, s.l, "n", running(s.now - at), set(12.0, 18.0, p.faint, zlo.kit.MONO)) }
+                v.space()
+                if !c.t.is_stopping() { push(s, mut v, "stop", "Stop", .Quiet, false, .Stop, zlo.kit.glyphs.SQUARE) }
+            }
+        }
+        waits(s, mut v, c, w)
+        // What the person would most likely ask for now.
+        if !busy && c.next.len() > 0 && s.typed("entry").is_empty() && c.waits_on() is .None {
+            for i in 0..std.num.min<u64>(c.next.len(), 2) {
+                v.row_at("next", i, ui.Box { style: v.style(ui.Style { bg: .Some(ui.Color.clear()), pressed_bg: .Some(p.raised), border_w: 1.0, border: .Some(p.border.on(p.bg)), radius: 12.0 }), w: .Fill, h: .Hug, min_h: 42.0, gap: 9.0, align: .Center, pad: ui.Insets.xy(13.0, 6.0) }) { mut v =>
+                    v.on_click(.Next { words: c.next[i].clone() })
+                    zlo.kit.icon(mut v, "i", zlo.kit.glyphs.CORNER_DOWN_LEFT, 14.0, p.muted)
+                    zlo.kit.para(mut v, s.l, "t", c.next[i], set(14.0, 20.0, p.text))
+                }
+            }
+        }
+        let hints = s.suggestions()
+        if !hints.is_empty() {
+            v.col("hints", ui.Box { style: v.style(ui.Style { bg: .Some(p.card), border_w: 1.0, border: .Some(p.border_strong.on(p.bg)), radius: 14.0, clip_children: true }), w: .Fill, h: .Hug }) { mut v =>
+                for k in hints {
+                    let x = s.commands[k]
+                    v.row_at("h", k, ui.Box { style: v.style(press(s, 0.0)), w: .Fill, h: .Hug, min_h: 46.0, gap: 10.0, align: .Center, pad: ui.Insets.xy(14.0, 5.0) }) { mut v =>
+                        v.on_click(.Command { name: x.name.clone(), args: x.usage.contains("<") || x.usage.contains("[") })
+                        zlo.kit.line(mut v, s.l, "n", "/${x.name}", set(14.0, 20.0, p.text, zlo.kit.SANS_MEDIUM))
+                        zlo.kit.line_fill(mut v, s.l, "d", x.description, set(13.0, 18.0, p.muted))
+                    }
+                }
+            }
+        }
+        let shell = v.style(ui.Style { bg: .Some(p.card), border_w: 1.0, border: .Some(p.border_strong.on(p.bg)), radius: 22.0 })
+        v.col("box", ui.Box { style: shell, w: .Fill, h: .Hug, pad: pad(6.0, 2.0, 5.0, 3.0) }) { mut v =>
+            files(s, mut v, c.files)
+            v.row("words", ui.Box { w: .Fill, h: .Hug, pad: pad(9.0, 0.0, 9.0, 0.0) }) { mut v => input(s, mut v, "entry", if busy { "Add a follow-up" } else { "Message" }, true) }
+            v.row("tools", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                tool(s, mut v, "add", "Attach a file", zlo.kit.glyphs.PAPERCLIP, p.muted, .Attach, 19.0)
+                if c.around.route is .Some(r) { model_pill(s, mut v, c.thread, if r.provider is .Some(x) { x.clone() } else if r.runtime == "ironclaw" { "" } else { r.runtime.clone() }, text(r.model), text(r.effort)) }
+                v.space()
+                let some = !s.typed("entry").is_empty() || !c.files.is_empty()
+                if busy {
+                    push(s, mut v, "queue", "Queue", .Quiet, false, .Send { queue: true }, "", !some)
+                    push(s, mut v, "steer", "Steer", .Quiet, false, .Send { queue: false }, "", !some)
+                } else {
+                    v.stack("send", ui.Box.fixed(48.0, 48.0)) { mut v =>
+                        v.button_box("hit", "Send", .Fill, .Fill, v.style(press(s, 24.0)), .Send { queue: false })
+                        v.row("f", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.row("d", ui.Box { style: v.style(ui.Style { bg: .Some(if some { p.text } else { p.raised }), corners: .Circle }), w: fixed(36.0), h: fixed(36.0), align: .Center, justify: .Center }) { mut v => zlo.kit.icon(mut v, "i", zlo.kit.glyphs.ARROW_UP, 18.0, if some { p.bg } else { p.muted }) }
+                        }
+                        v.decorative()
+                    }
+                }
+            }
+        }
+    }
+}

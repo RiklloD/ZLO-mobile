@@ -1,0 +1,540 @@
+/// What a press, a swipe or a typed word asks for. A change shows at once and comes back, with the
+/// reason, when it did not get through (`hear.blood`).
+namespace zlo.phone
+
+pub fn Phone.open(mut s: Phone, thread: str) {
+    s.keep_draft()
+    // Open already: it comes to the front.
+    if s.find(thread) is .Some(i) {
+        let no = s.talks[i].no
+        s.places.retain { p => !(p is .Talk { no: n } && n == no) }
+        s.places.push(.Talk { no })
+        s.to_front()
+        return
+    }
+    s.count += 1
+    let no = s.count
+    s.talks.push(Talk { no, thread: thread.clone(), title: "Conversation", profile: "", t: zlo.client.transcript.Transcript.new(), list: zlo.client.transcript.RowList.new(), feed: near(zlo.kit.Feed.new()) })
+    s.places.push(.Talk { no })
+    let i = s.talks.len() - 1
+    s.name_talk(i)
+    s.ask(.Talk { thread: thread.clone(), kept: true })
+    s.to_front()
+    if s.row_of(thread) is .Some(r) && status_of(s.rows[r]) is .Some(.Done) | .Some(.Woke) { s.read(thread) }
+    else if s.map is .Some(_) { s.ask(.Read { thread: thread.clone() }) }
+}
+
+/// The page on top is a conversation, by a press or because what lay over it went.
+fn Phone.to_front(mut s: Phone) {
+    let .Some(i) = s.talk() else { s.order(FOLLOW); return }
+    let thread = s.talks[i].thread.clone()
+    s.write("entry", s.kept.drafts.get_cloned_str(thread) ?? "")
+    s.order(FOLLOW, thread)
+    s.read_talk(i)
+}
+
+fn Phone.read(mut s: Phone, thread: str) {
+    s.patches.insert(thread.clone(), Patch { read: true })
+    s.ask(.Mark { thread: thread.clone(), action: .Visit, until: .None })
+    if s.map is .Some(_) { s.ask(.Read { thread: thread.clone() }) }
+}
+
+fn Phone.keep(mut s: Phone) { let words = std.json.encode(s.kept); s.order(KEEP, words) }
+
+pub fn Phone.keep_draft(mut s: Phone) {
+    let .Some(i) = s.talk() else { return }
+    let (thread, words) = (s.talks[i].thread.clone(), s.fields[s.ix("entry")].e.value.clone())
+    let was = s.kept.drafts.get_cloned_str(thread) ?? ""
+    if was == words { return }
+    if words.trim_view().is_empty() { let _ = s.kept.drafts.remove(thread) } else { s.kept.drafts.insert(thread, words) }
+    s.keep()
+}
+
+/// Whether Back closes something here rather than the app.
+pub fn Phone.inside(s: Phone) -> bool { s.sheet is .Some(_) || !s.places.is_empty() || !(s.tab is .Inbox) || !(s.shelf is .Inbox) }
+
+pub fn Phone.back(mut s: Phone) {
+    if s.sheet is .Some(x) {
+        s.sheet = match x { .BeginProfiles => .Some(.Begin), .GitFile { thread, .. } | .Offload { thread } | .Edit { thread, .. } => .Some(.Inspect { thread: thread.clone() }), .Models { thread } => if thread.is_empty() { .Some(.Begin) } else { .None }, _ => .None }
+        return
+    }
+    if !s.places.is_empty() {
+        s.keep_draft()
+        let gone = s.places[s.places.len() - 1].clone()
+        s.places.truncate(s.places.len() - 1)
+        if gone is .Talk { no } { s.talks.retain { c => c.no != no }; s.cue = .None; s.to_front(); s.read_home() }
+        s.refresh()
+        return
+    }
+    if !(s.tab is .Inbox) { s.tab = .Inbox } else { s.shelf = .Inbox }
+    s.refresh()
+}
+
+fn Phone.show(mut s: Phone, move x: Sheet) {
+    s.order(HIDE_KEYS)
+    match x {
+        .Begin => { if s.begin.profile.is_empty() { s.begin.profile = s.first_profile() }; if s.catalog.is_empty() { s.ask(.Providers) }; s.focus = "start" }
+        .Models { thread } => {
+            if s.catalog.is_empty() { s.ask(.Providers) }
+            s.write("model", "")
+            s.pick = Pick {}
+            if thread.is_empty() { if s.begin.route is .Some((a, b, c)) { s.pick = Pick { provider: a.clone(), model: b.clone(), effort: text(c) } } }
+            else if s.find(thread) is .Some(i) { if s.talks[i].around.route is .Some(r) { s.pick = Pick { provider: text(r.provider), model: text(r.model), effort: text(r.effort) } } }
+        }
+        .Inspect { thread } => { if !(s.sheet is .Some(.GitFile { .. })) { s.ask(.Lineage { thread: thread.clone() }); s.ask(.Links); if s.part is .Git { s.ask(.Git { thread: thread.clone() }) } } }
+        .Actions { .. } => s.order(BUZZ)
+        _ => {}
+    }
+    s.sheet = .Some(move x)
+}
+
+fn Phone.first_profile(s: Phone) -> str {
+    if !s.kept.filter.is_empty() { return s.kept.filter.clone() }
+    for p in s.profiles { if p.profile_id == s.kept.profile { return p.profile_id.clone() } }
+    for p in s.profiles { if p.profile_id != zlo.client.profile.NOVA_PROFILE_ID { return p.profile_id.clone() } }
+    ""
+}
+
+fn as_sent(files: Vec<File>) -> Vec<zlo.client.threads.InboundAttachment> {
+    [zlo.client.threads.InboundAttachment { mime_type: f.mime.clone(), filename: .Some(f.name.clone()), data_base64: f.data.clone() } for f in files]
+}
+
+fn Phone.send(mut s: Phone, queue: bool) {
+    let .Some(i) = s.talk() else { return }
+    let words = s.typed("entry")
+    let files = as_sent(s.talks[i].files)
+    if (words.is_empty() && files.is_empty()) || s.talks[i].sending { return }
+    if !(s.link is .Live) || s.channel.is_empty() { s.tell("Your computer isn't connected. The words stay here.", true); return }
+    let thread = s.talks[i].thread.clone()
+    if queue {
+        if !files.is_empty() { s.tell("Use Steer to send files while it works.", true); return }
+        s.ask(.Queue { thread, action: .Add { text: words } })
+        s.tell("Queued for the next turn")
+    } else if words.starts_with("/") && files.is_empty() && s.is_command(words) { s.ask(.Command { thread, words }) }
+    else {
+        let pending = s.talks[i].t.push_pending_user(words, [f.name.clone() for f in s.talks[i].files], s.now)
+        s.talks[i].sending = true
+        s.talks[i].refresh()
+        s.talks[i].feed.to_end()
+        let id = s.action()
+        s.ask(.Send { thread, channel: s.channel.clone(), id, words, files, pending })
+    }
+    s.write("entry", "")
+    s.keep_draft()
+}
+
+fn Phone.is_command(s: Phone, words: str) -> bool {
+    let all = words.clone()
+    let parts = all.split(" ")
+    let name = parts[0].replace("/", "").lower()
+    s.commands.find_index({ c => c.name.lower() == name }) is .Some(_)
+}
+
+/// The slash commands that fit what is typed.
+pub fn Phone.suggestions(s: Phone) -> Vec<u64> {
+    let e: view str = s.fields[s.ix("entry")].e.value
+    if !e.starts_with("/") || e.contains(" ") || e.contains("\n") { return [] }
+    let q = e[1..].lower()
+    let out: Vec<u64> = []
+    for i in 0..s.commands.len() { if s.commands[i].name.lower().starts_with(q) && out.len() < 5 { out.push(i) } }
+    out
+}
+
+fn Phone.start(mut s: Phone) {
+    let words = s.typed("start")
+    if s.begin.sending || (words.is_empty() && s.begin.files.is_empty()) { return }
+    if s.begin.profile.is_empty() || !(s.link is .Live) || s.channel.is_empty() { s.begin.why = "Your computer isn't connected."; return }
+    if s.begin.profile == zlo.client.profile.NOVA_PROFILE_ID && s.map is .Some(m) && m.nova_thread_id is .Some(n) {
+        // Nova is one conversation, and it goes on.
+        let id = s.action()
+        let thread = n.clone()
+        s.ask(.Say { thread: thread.clone(), channel: s.channel.clone(), id, words })
+        s.begin = Begin {}
+        s.write("start", "")
+        s.sheet = .None
+        s.open(thread)
+        return
+    }
+    if s.begin.id.is_empty() { s.begin.id = s.action() }
+    s.begin.sending = true
+    s.begin.why = ""
+    let goal = s.typed("goal")
+    s.kept.profile = s.begin.profile.clone()
+    s.keep()
+    s.ask(.Begin { ask: Beginning {
+        profile: s.begin.profile.clone(), channel: s.channel.clone(), words, goal: if s.begin.goal && !goal.is_empty() { .Some(goal) } else { .None }
+        worktree: s.begin.worktree, route: s.begin.route.clone(), files: as_sent(s.begin.files), id: s.begin.id.clone(), thread: s.begin.thread.clone()
+    } })
+}
+
+fn Phone.mark(mut s: Phone, thread: str, action: zlo.client.inbox.InboxAction, to: Option<zlo.client.inbox.InboxState>, until: Option<i64> = .None) {
+    s.patches.insert(thread.clone(), Patch { state: to, until })
+    s.ask(.Mark { thread: thread.clone(), action, until })
+    s.sheet = .None
+    s.refresh()
+}
+
+/// One answer to an item that waits, by the choice's id.
+fn Phone.decide(mut s: Phone, item: str, choice: str, words: str) {
+    // Two presses are one answer, and nothing is answered on what was only kept from before.
+    if s.hidden.contains(item) { return }
+    if !s.fresh { s.tell("Your computer hasn't confirmed this yet.", true); return }
+    let found: Option<zlo.client.mission.AttentionItem> = .None
+    if s.map is .Some(m) { for a in m.attention { if a.source_ref == item { found = .Some(a.clone()) } } }
+    let .Some(a) = found else { return }
+    let run = text(a.run_id)
+    let thread = a.thread_id.clone()
+    match a.kind.known() {
+        .Some(.Approval) | .Some(.CliApproval) | .Some(.SignIn) => s.ask(.Gate { thread, run, gate: item.clone(), yes: choice != "deny", always: choice == "always_allow", words: "" })
+        .Some(.Secret) | .Some(.LinkComputer) => s.ask(.Request { id: item.clone(), answer: .Decline })
+        .Some(.CheckFailed) => {
+            // `goal:<thread>:<revision>`: the check the person was shown.
+            let p = item.split(":")
+            s.ask(.Check { thread, action: .RunNow, revision: std.num.parse_u64(p[p.len() - 1].clone()) ?? 0 })
+        }
+        .Some(.Broken) => if run.is_empty() { let id = s.action(); s.ask(.Say { thread, channel: s.channel.clone(), id, words: "Continue where you left off." }) } else { s.ask(.Retry { thread, run }) }
+        .Some(.Question) => {
+            let said = words.clone()
+            let pick = false
+            for c in a.choices { if c.id == choice { said = c.label.clone(); pick = true } }
+            let values: Map<str, zlo.client.wire.QuestionValue> = Map.new()
+            values.insert(text(a.question_field_id), if pick || !a.choices.is_empty() { .Choices([said]) } else { .Text(said) })
+            // A coding agent's question is a gate already; a native one is an external tool's call.
+            let gate = if item.starts_with("gate:") { item.clone() } else { "gate:external_tool-$item" }
+            s.ask(.Answer { thread, run, gate, answer: .Some(zlo.client.wire.QuestionAnswer { values }) })
+        }
+        .None => return
+    }
+    let _ = s.hidden.insert(item.clone())
+    s.write("other", "")
+    s.order(BUZZ)
+    s.refresh()
+}
+
+/// The answers of the open form, as it asks for them.
+pub fn Talk.answers(c: Talk, form: zlo.client.wire.QuestionForm, words: str) -> zlo.client.wire.QuestionAnswer {
+    let values: Map<str, zlo.client.wire.QuestionValue> = Map.new()
+    for f in form.fields {
+        let picked = c.picks.get_cloned_str(f.id) ?? []
+        let last = form.fields[form.fields.len() - 1].id == f.id
+        match f.kind {
+            .Choice { allow_other, .. } => { if allow_other && last && !words.is_empty() && picked.is_empty() { picked.push(words.clone()) }; if !picked.is_empty() { values.insert(f.id.clone(), .Choices(move picked)) } }
+            .Boolean { .. } => if !picked.is_empty() { values.insert(f.id.clone(), .Bool(picked[0] == "Yes")) }
+            .Number { .. } => if last && !words.is_empty() { values.insert(f.id.clone(), .Number(words.clone())) }
+            .Text { .. } => if last && !words.is_empty() { values.insert(f.id.clone(), .Text(words.clone())) }
+        }
+    }
+    zlo.client.wire.QuestionAnswer { values }
+}
+
+/// The form or gate the open conversation waits on: its row.
+pub fn Talk.waits_on(c: Talk) -> Option<u64> {
+    let i = c.list.rows.len()
+    while i > 0 {
+        i -= 1
+        if c.list.rows[i] is .Gate { state, .. } && !(state is .Closed(_)) { return .Some(i) }
+        if c.list.rows[i] is .Question { state, .. } && !(state is .Closed(_)) { return .Some(i) }
+    }
+    .None
+}
+
+fn thread_at(l: List, i: u64) -> str { if i < l.items.len() && l.items[i] is .Card { card, .. } { card.thread.clone() } else { "" } }
+
+/// The first press of a list's row, when a finger rested on it.
+pub fn Phone.held(mut s: Phone, item: u64) {
+    let thread = ""
+    if s.sheet is .Some(_) { return }
+    if s.places.is_empty() { if s.tab is .Inbox { thread = thread_at(s.home, item) } }
+    else if s.places[s.places.len() - 1] is .Profile { .. } { thread = thread_at(s.profile, item) }
+    else if s.places[s.places.len() - 1] is .Search { thread = thread_at(s.found, item) }
+    if !thread.is_empty() && s.row_of(thread) is .Some(_) { s.show(.Actions { thread }) }
+}
+
+fn Phone.git(mut s: Phone, action: zlo.client.thread_repo.ThreadGitAction) {
+    let .Some(i) = s.talk() else { return }
+    if !s.busy.insert("git") { return }
+    s.ask(.GitDo { thread: s.talks[i].thread.clone(), action: action.clone() })
+}
+
+pub fn Phone.on(mut s: Phone, move msg: Msg) {
+    match move msg {
+        .Tab { to } => {
+            if s.tab == to { match to { .Inbox => s.home.feed.to_start(), .Profiles => s.faces.feed.to_start(), .Computers => s.hosts.feed.to_start() } }
+            s.tab = to
+            s.refresh()
+            if to is .Inbox { s.saw_now() }
+        }
+        .Shelf { to } => { s.shelf = to; s.home.feed.to_start(); if to is .Settled && s.map is .Some(_) && s.ledger.len() == 0 { s.ask(.Ledger { profile: .None, query: .None, cursor: .None }) }; s.refresh(); s.home.feed.to_start() }
+        .Back => s.back()
+        .Close => { s.sheet = .None; s.order(HIDE_KEYS) }
+        .Show { sheet } => s.show(move sheet)
+        .Go { place } => {
+            s.sheet = .None
+            match place {
+                .Profile { .. } => { s.seg = .Active; s.profile.feed.to_start(); s.write("rule", "") }
+                .Search => { s.write("search", ""); s.search = []; s.searched = ""; s.sift = .All; s.focus = "search" }
+                .Devices => { s.device_list = []; s.code = ""; s.ask(.Devices) }
+                _ => {}
+            }
+            s.keep_draft()
+            s.order(FOLLOW)
+            s.places.push(move place)
+            s.refresh()
+        }
+        .Open { thread } => { s.sheet = .None; s.open(thread) }
+        .Turn { dx, dy } => s.turn(dx, dy)
+        .Fold { key } => if s.talk() is .Some(i) { let was = s.talks[i].open.lookup(key) ?? false; s.talks[i].open.insert(key, !was) } else { let was = s.open.lookup(key) ?? false; s.open.insert(key, !was) }
+        .Filter { profile } => { s.kept.filter = text(profile); s.keep(); s.sheet = .None; s.refresh(); s.home.feed.to_start() }
+        .Seg { to } => { s.seg = to; if to is .Settled && s.places.len() > 0 && s.places[s.places.len() - 1] is .Profile { id } && s.map is .Some(_) { let p = id.clone(); s.ask(.Ledger { profile: .Some(p), query: .None, cursor: .None }) }; s.refresh() }
+        .Sift { to } => { s.sift = to; s.arrange_found() }
+        .Decide { item, choice } => s.decide(item, choice, "")
+        .Word { item } => { let w = s.typed("other"); if !w.is_empty() { s.decide(item, "", w) } }
+        .Pin { thread, on } => s.mark(thread, if on { .Pin } else { .Unpin }, .Some(if on { .Pinned } else { .Inbox }))
+        .Snooze { thread, until } => { s.mark(thread, .Snooze, .Some(.Snoozed), .Some(until)); s.tell("Back ${s.when_words(until)}") }
+        .Wake { thread } => s.mark(thread, .Wake, .Some(.Inbox))
+        .Settle { thread, on } => {
+            s.sheet = .None
+            if s.map is .Some(_) { s.patches.insert(thread.clone(), Patch { state: .Some(if on { .Settled } else { .Inbox }) }); s.ask(.Settle { threads: [thread.clone()], settle: on }); s.refresh() }
+            else { s.mark(thread, if on { .Settle } else { .Unsettle }, .Some(if on { .Settled } else { .Inbox })) }
+            if on { s.order(BUZZ); s.tell("Settled", false, .Some(thread.clone())); if s.talk() is .Some(i) && s.talks[i].thread == thread { s.back() } }
+        }
+        .Undo => if s.toast is .Some(t) && t.undo is .Some(id) { let thread = id.clone(); s.toast = .None; s.on(.Settle { thread, on: false }) }
+        .Quiet => s.toast = .None
+        .MarkRead { thread } => { s.sheet = .None; s.read(thread); s.refresh() }
+        .Do { what } => s.surely(move what)
+        .Drop { id, words } => { let _ = s.hidden.insert(id.clone()); s.ask(.Drop { id }); s.tell("Removed “${words}”"); s.refresh() }
+        .Rule { profile } => { let w = s.typed("rule"); if !w.is_empty() { s.ask(.Keep { profile, words: w }); s.tell("This holds from now on") } }
+        .Nova => {
+            if !s.busy.insert("nova") { return }
+            let profile: Option<str> = if s.places.len() > 0 && s.places[s.places.len() - 1] is .Profile { id } { .Some(id.clone()) } else { .None }
+            s.ask(.Nova { profile, thread: .None })
+        }
+        .Accept => if s.cue is .Some(.Start { profile, prompt, goal, .. }) { let (a, b, c) = (profile.clone(), prompt.clone(), goal.clone()); let id = s.action(); s.ask(.Confirm { profile: a, prompt: b, goal: c, id }) }
+        .Decline => { s.cue = .None; s.sheet = .None }
+        .Cue => {
+            let to: (Option<Place>, Option<str>, Option<Tab>) = if s.cue is .Some(.Go { place, thread, tab, .. }) { (place.clone(), thread.clone(), tab) } else { (.None, .None, .None) }
+            s.cue = .None
+            let (place, thread, tab) = move to
+            if thread is .Some(t) { s.open(t) } else if place is .Some(p) { s.on(.Go { place: p.clone() }) } else if tab is .Some(t) { s.places.clear(); s.talks.clear(); s.order(FOLLOW); s.tab = t; s.refresh() }
+        }
+        .BeginFor { profile, words } => { s.begin.profile = profile; if !words.is_empty() { s.write("start", words) }; s.show(.Begin) }
+        .Whom { profile } => { s.begin.profile = profile; s.sheet = .Some(.Begin) }
+        .Goal => { s.begin.goal = !s.begin.goal; if s.begin.goal { s.focus = "goal" } }
+        .Worktree => s.begin.worktree = !s.begin.worktree
+        .Start => s.start()
+        .Say { what } => match what { .Link { href } => s.order(BROWSE, href), .Copy { text } => { s.order(COPY, text); s.tell("Copied") }, .Over { .. } => {} }
+        .Send { queue } => s.send(queue)
+        .Stop => {
+            let .Some(i) = s.talk() else { return }
+            let run = if s.talks[i].t.active_run() is .Some(r) { r.clone() } else if s.talks[i].around.queue is .Some(q) { text(q.active_run_id) } else { "" }
+            if run.is_empty() { s.tell("Still connecting. Try again in a moment.", true); return }
+            s.talks[i].t.mark_stop_requested(run)
+            s.talks[i].refresh()
+            s.ask(.Stop { thread: s.talks[i].thread.clone(), run })
+        }
+        .Retry { run } => if s.talk() is .Some(i) { s.ask(.Retry { thread: s.talks[i].thread.clone(), run }) }
+        .Gate { run, gate, yes, always } => {
+            let .Some(i) = s.talk() else { return }
+            let words = if yes { "" } else { s.typed("reason") }
+            s.talks[i].t.mark_gate_resolving(gate, if yes { .Approve { always } } else { .Decline })
+            s.talks[i].refresh()
+            s.talks[i].reason = false
+            s.write("reason", "")
+            s.order(BUZZ)
+            s.ask(.Gate { thread: s.talks[i].thread.clone(), run, gate, yes, always, words })
+        }
+        .Reason => if s.talk() is .Some(i) { s.talks[i].reason = !s.talks[i].reason; if s.talks[i].reason { s.focus = "reason" } }
+        .Choose { field, option, many } => if s.talk() is .Some(i) {
+            let now = s.talks[i].picks.get_cloned_str(field) ?? []
+            let had = now.contains(option)
+            if !many { now = [] }
+            if had { now.retain { o => o != option } } else { now.push(option) }
+            s.talks[i].picks.insert(field, move now)
+        }
+        .Answer { run, gate, yes } => {
+            let .Some(i) = s.talk() else { return }
+            let words = s.typed("other")
+            let answer: Option<zlo.client.wire.QuestionAnswer> = .None
+            if yes {
+                let wrong = ""
+                for r in s.talks[i].list.rows { if r is .Question { gate_ref, form, .. } && gate_ref == gate { let a = s.talks[i].answers(form, words); if form.check_answer(a) is .Some(w) { wrong = w.clone() }; answer = .Some(move a) } }
+                if !wrong.is_empty() { s.tell("Answer every question first.", true); return }
+            }
+            s.talks[i].t.mark_question_sending(gate, yes)
+            s.talks[i].picks.clear()
+            s.talks[i].refresh()
+            s.write("other", "")
+            s.ask(.Answer { thread: s.talks[i].thread.clone(), run, gate, answer: move answer })
+        }
+        .Secret { id, yes } => {
+            let value = s.fields[s.ix("secret")].e.value.clone()
+            if yes && value.is_empty() { return }
+            if !s.busy.insert("request") { return }
+            s.ask(.Request { id, answer: if yes { .Secret { value } } else { .Decline } })
+        }
+        .LinkIt { id, yes } => {
+            let answer: zlo.client.peer.AgentRequestAnswer = .Decline
+            if yes { for r in s.requests { if r.request_id == id && r.kind is .EnvironmentLink { environment_id, access, .. } { if environment_id is .None { s.tell("Pair that computer on the desktop first.", true); return }; answer = .Link { environment_id: environment_id.clone(), access: access ?? .Operate } } } }
+            if !s.busy.insert("request") { return }
+            s.ask(.Request { id, answer })
+        }
+        .Check { again } => if s.talk() is .Some(i) && s.talks[i].around.goal is .Some(g) && g.goal is .Some(x) && x.check is .Some(c) {
+            let revision = c.revision
+            if !s.busy.insert("goal") { return }
+            s.ask(.Check { thread: s.talks[i].thread.clone(), action: if again { .RunNow } else { .StopRetrying }, revision })
+        }
+        .Earlier => if s.talk() is .Some(i) { s.earlier(i) }
+        .End => if s.talk() is .Some(i) { s.talks[i].feed.to_end() }
+        .Command { name, args } => if args { s.write("entry", "/$name "); s.focus = "entry" } else { s.write("entry", "/$name"); s.send(false) }
+        .PutBack { words } => { s.write("entry", words); s.focus = "entry" }
+        .CopyText { words } => { s.order(COPY, words); s.tell("Copied") }
+        .Attach => s.order(PICK)
+        .Unattach { ix } => if s.sheet is .Some(.Begin) { s.begin.files = without(s.begin.files, ix) } else if s.talk() is .Some(i) { s.talks[i].files = without(s.talks[i].files, ix) }
+        .Next { words } => { s.write("entry", words); s.send(false) }
+        .Part { to } => { s.part = to; if to is .Git && s.talk() is .Some(i) { let _ = s.busy.insert("git"); s.ask(.Git { thread: s.talks[i].thread.clone() }) } }
+        .CancelTask { task } => if s.talk() is .Some(i) { s.ask(.CancelTask { thread: s.talks[i].thread.clone(), task }) }
+        .Queue { item, what } => s.queue(item, what)
+        .Hold { on } => if s.talk() is .Some(i) { s.ask(.Queue { thread: s.talks[i].thread.clone(), action: if on { .Hold } else { .Release } }) }
+        .Fork { summary } => if s.talk() is .Some(i) { s.ask(.Fork { thread: s.talks[i].thread.clone(), summary }) }
+        .SendTo { env } => if s.talk() is .Some(i) { let w = s.typed("queue"); s.ask(.Offload { thread: s.talks[i].thread.clone(), to: env, words: if w.is_empty() { .None } else { .Some(w) } }) }
+        .MoveTo { env } => {
+            let thread = if s.sheet is .Some(.MoveTo { thread }) { thread.clone() } else { return }
+            let label = ""
+            for h in s.known.hosts { if h.id == env { label = h.label.clone() } }
+            s.sheet = .None
+            if !s.busy.insert("move") { return }
+            s.tell("Sending it to $label…")
+            s.ask(.Move { thread, from: zlo.client.thread_move.MoveEnd { environment_id: s.env.clone(), label: s.label.clone() }, to: zlo.client.thread_move.MoveEnd { environment_id: env, label } })
+        }
+        .Git { what, path } => match what {
+            .Stage => s.git(.Stage { paths: [path] })
+            .Unstage => s.git(.Unstage { paths: [path] })
+            .Keep => s.git(.KeepTurn)
+            .Checkpoint => s.git(.Checkpoint)
+            .Refresh => if s.talk() is .Some(i) { let _ = s.busy.insert("git"); s.ask(.Git { thread: s.talks[i].thread.clone() }) }
+        }
+        .Diff { path } => if s.talk() is .Some(i) {
+            let (thread, scope) = (s.talks[i].thread.clone(), s.talks[i].scope)
+            s.sheet = .None
+            s.diff.put([.Note { key: "none", words: "Loading…" }])
+            s.places.push(.Diff { title: match path { .Some(p) => p.clone(), .None => "All changes" } })
+            s.ask(.Diff { thread, scope, path })
+        }
+        .Scope { to } => if s.talk() is .Some(i) { s.talks[i].scope = to }
+        .Model { provider, model } => { if s.pick.provider != provider || s.pick.model != model { s.pick.effort = "" }; s.pick.provider = provider; s.pick.model = model }
+        .Effort { to } => s.pick.effort = to
+        .Apply => {
+            let thread = if s.sheet is .Some(.Models { thread }) { thread.clone() } else { return }
+            let p = s.pick
+            if p.provider.is_empty() { s.back(); return }
+            let effort: Option<str> = if p.effort.is_empty() { .None } else { .Some(p.effort.clone()) }
+            if thread.is_empty() { s.begin.route = .Some((p.provider.clone(), p.model.clone(), effort)); s.sheet = .Some(.Begin) }
+            else { if !s.busy.insert("route") { return }; s.ask(.Route { thread, provider: p.provider.clone(), model: p.model.clone(), effort }) }
+        }
+        .Pair => { let at = s.typed("address"); if at.is_empty() || s.pairing { return }; s.pairing = true; s.why = ""; s.order(HIDE_KEYS); s.order(PAIR, at, s.typed("code")) }
+        .Scan => s.order(SCAN)
+        .Again => { s.link = .Joining; s.order(AGAIN) }
+        .Use { env } => { s.sheet = .None; s.tab = .Inbox; s.order(HOSTS, "use", env) }
+        .NewCode => if s.busy.insert("code") { s.ask(.Code) }
+        .Alert { what, on } => s.order(HOSTS, "alert $what", if on { "1" } else { "0" })
+        .Blocked => s.order(HOSTS, "settings")
+        .Clear { field } => { s.write(field, ""); s.typed_in(field) }
+    }
+}
+
+fn without(all: Vec<File>, ix: u64) -> Vec<File> { [all[k].clone() for k in 0..all.len() if k != ix] }
+
+fn Phone.saw_now(mut s: Phone) { if s.fresh { s.read_home() } }
+
+fn Phone.earlier(mut s: Phone, i: u64) {
+    if s.talks[i].older { return }
+    let .Some(cursor) = s.talks[i].t.earlier() else { return }
+    s.talks[i].older = true
+    s.ask(.Earlier { thread: s.talks[i].thread.clone(), cursor })
+}
+
+fn Phone.queue(mut s: Phone, item: str, what: QueueDo) {
+    let .Some(i) = s.talk() else { return }
+    let thread = s.talks[i].thread.clone()
+    let ids: Vec<str> = if s.talks[i].around.queue is .Some(q) { [x.id.clone() for x in q.items] } else { [] }
+    let at = ids.find_index({ x => x == item }) ?? 0
+    let action: zlo.client.orchestration.QueueAction = match what {
+        .Now => .SendNow(item.clone())
+        .Remove => .Remove(item.clone())
+        .Up => if at == 0 { return } else { .Reorder { item_id: item.clone(), before_id: .Some(ids[at - 1].clone()) } }
+        .Down => .Reorder { item_id: item.clone(), before_id: if at + 2 < ids.len() { .Some(ids[at + 2].clone()) } else { .None } }
+        .Save => { let w = s.typed("edit"); if w.is_empty() { return }; s.sheet = .Some(.Inspect { thread: thread.clone() }); .Edit { item_id: item.clone(), text: w } }
+    }
+    s.ask(.Queue { thread, action })
+}
+
+fn Phone.surely(mut s: Phone, move what: Sure) {
+    s.sheet = .None
+    match what {
+        .Delete { thread } => { s.patches.insert(thread.clone(), Patch { gone: true }); if s.talk() is .Some(i) && s.talks[i].thread == thread { s.back() }; s.ask(.Delete { thread }); s.refresh() }
+        .Forget { env } => s.order(HOSTS, "forget", env)
+        .Revoke { device } => s.ask(.Revoke { device })
+        .Discard { path, .. } => s.git(.Discard { path })
+        .UndoTurn { .. } => s.git(.UndoTurn)
+        .ClearQueue { thread } => s.ask(.Queue { thread, action: .Clear })
+        .Insecure { host } => { s.pairing = true; s.order(PAIR, s.typed("address"), s.typed("code"), 1); let _ = host }
+    }
+}
+
+/// A finger or its fling moved a page.
+fn Phone.turn(mut s: Phone, dx: f32, dy: f32) {
+    if s.sheet is .Some(_) { return }
+    if s.talk() is .Some(i) {
+        s.talks[i].feed.scroll(dy)
+        // What came before is there by the time it is reached.
+        if s.talks[i].feed.top().0 < 6 && s.talks[i].loaded && s.talks[i].fresh { s.earlier(i) }
+        return
+    }
+    if s.places.is_empty() { match s.tab { .Inbox => s.home.feed.scroll(dy), .Profiles => s.faces.feed.scroll(dy), .Computers => s.hosts.feed.scroll(dy) }; return }
+    match s.places[s.places.len() - 1] {
+        .Profile { .. } => s.profile.feed.scroll(dy)
+        .Search => s.found.feed.scroll(dy)
+        .Devices => s.devices.feed.scroll(dy)
+        .Diff { .. } => s.diff.feed.scroll(dy)
+        _ => {}
+    }
+    let _ = dx
+}
+
+/// The keyboard came up: the part of a list that is typed into moves over it.
+pub fn Phone.make_room(mut s: Phone) {
+    if s.sheet is .Some(_) { return }
+    if s.places.is_empty() { if s.tab is .Computers { s.hosts.feed.to_end() } else if s.tab is .Inbox && !first_open(s).is_empty() { let k = "ask:${first_open(s)}"; s.home.feed.reveal(k) } }
+    else if s.places[s.places.len() - 1] is .Profile { .. } { s.profile.feed.reveal("rule") }
+}
+
+/// Something was typed into `field`.
+pub fn Phone.typed_in(mut s: Phone, field: str) {
+    if field == "search" { s.arrange_found(); let q = s.typed("search"); if q.len() > 1 { s.order(WAKE, "search $q", "", 280) } else { s.search = [] } }
+}
+
+/// Send or Done was pressed on the keyboard.
+pub fn Phone.entered(mut s: Phone, field: str) {
+    match field {
+        "address" | "code" => s.on(.Pair)
+        "goal" => s.start()
+        "rule" => if s.places.len() > 0 && s.places[s.places.len() - 1] is .Profile { id } { let p = id.clone(); s.on(.Rule { profile: p }) }
+        "queue" => if s.talk() is .Some(i) && s.sheet is .Some(.Inspect { .. }) { let w = s.typed("queue"); if !w.is_empty() { s.ask(.Queue { thread: s.talks[i].thread.clone(), action: .Add { text: w } }); s.write("queue", "") } }
+        _ => s.order(HIDE_KEYS)
+    }
+}
+
+/// How often the page has to be drawn anew by itself, in milliseconds: where work is seen, its marks step and
+/// its time runs, eight times a second and not at the screen's own rate; else only the ages change.
+pub fn Phone.paced(mut s: Phone) {
+    let live = if s.sheet is .Some(_) { false } else if s.talk() is .Some(i) { s.talks[i].t.is_running() } else if s.places.is_empty() && s.tab is .Inbox { s.shows_work() } else { false }
+    let want: u64 = if live && !s.l.reduced { 125 } else if live { 1000 } else { 30_000 }
+    if want != s.pace { s.pace = want; s.order(BEAT, "", "", want) }
+}
+
+/// Work stands in the part of the inbox that is on the screen.
+fn Phone.shows_work(s: Phone) -> bool {
+    let at = s.home.feed.shown()
+    for i in at.first..at.end { if i < s.home.items.len() && s.home.items[i] is .Card { card, .. } && card.mark is .Working { return true } }
+    false
+}

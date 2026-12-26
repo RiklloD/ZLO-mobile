@@ -1,0 +1,72 @@
+/// What lets a page be drawn by leaving it as it is. A row whose stamp is the one it had is replayed, not
+/// built: while a list scrolls, or one row's marks step, that is all of the others.
+namespace zlo.phone
+
+fn mix(a: u64, b: u64) -> u64 { let x = (a ^ b).wrapping_mul(0x9E37_79B9_7F4A_7C15); x ^ (x >> 29) }
+fn said(a: u64, t: str) -> u64 { mix(a, t.hash()) }
+
+/// All that a list's row says, but how long ago it was.
+pub fn Item.print(i: Item) -> u64 {
+    match i {
+        .Card { card: c, rule, .. } => {
+            let h = said(said(said(said(1, c.title), c.line), c.from), c.file)
+            h = mix(h, (mark_no(c.mark) << 8) + tone_no(c.tone) + (if rule { 1 << 20 } else { 0 }) + (if c.pinned { 1 << 21 } else { 0 }) + (if c.past { 1 << 22 } else { 0 }) + (if c.runs { 1 << 23 } else { 0 }))
+            h = mix(h, (c.added.to_u64() << 32) + c.removed.to_u64())
+            if c.far is .Some((a, b)) { h = mix(h, (a.to_u64() << 32) + b.to_u64() + 7) }
+            for l in c.logos { h = said(h, l) }
+            for t in c.subs { h = mix(said(said(said(h, t.title), t.line), t.logo), mark_no(t.mark)) }
+            said(h, c.thread)
+        }
+        .Profile { id, name, about, said: more, .. } => { let h = said(said(said(2, id), name), about); for m in more { h = mix(said(h, m.0), tone_no(m.1)) }; h }
+        .Diff { words, tone, no, .. } => mix(said(3, words), (no.to_u64() << 8) + tone_no(tone))
+        _ => 0
+    }
+}
+
+fn mark_no(m: Mark) -> u64 { match m { .Asks => 1, .Stopped => 2, .News => 3, .Working => 4, .Waiting => 5, .Awake => 6, .Read => 7 } }
+
+fn tone_no(t: Tone) -> u64 { match t { .Plain => 1, .Quiet => 2, .Asks => 3, .Bad => 4, .Good => 5, .Busy => 6 } }
+
+/// An age as a row words it: the number moves when the words do.
+fn aged(ms: i64) -> u64 { let m = std.num.max<i64>(ms, 0).to_u64() / 60_000; if m < 60 { m } else if m < 1_440 { 100 + m / 60 } else { 1_000 + m / 1_440 } }
+
+/// What every row depends on: the light, the letters' size, the page's width, and what it lies on.
+fn Phone.air(s: Phone) -> u64 {
+    mix(mix((if s.l.p.light { 2u64 } else { 1u64 }) + (if s.sheet is .Some(_) { 4 } else { 0 }) + (s.pictures.len() << 8), std.f32.to_bits(s.w).to_u64()), std.f32.to_bits(s.l.scale).to_u64())
+}
+
+/// The stamp of row `i`; none for one that is built each time, as it holds a field or is being pushed.
+pub fn Phone.stamp(s: Phone, l: List, i: u64) -> Option<u64> {
+    let p = l.prints[i]
+    if p == 0 { return .None }
+    let h = mix(p, s.air())
+    if l.items[i] is .Card { card: c, .. } {
+        if s.swipe == c.thread { return .None }
+        let live = c.mark is .Working || c.far is .Some(_)
+        let open = !c.subs.is_empty() && (s.open.lookup("subs-${c.thread}") ?? false)
+        if open { for t in c.subs { if t.mark is .Working { live = true } } }
+        h = mix(h, if c.runs { std.num.max<i64>(s.now - c.at, 0).to_u64() / 1000 } else { aged(s.now - c.at) })
+        if live { h = mix(h, s.beat + 1) }
+        if open { h = mix(h, 11) }
+    }
+    .Some(h)
+}
+
+/// The stamp of a part of a conversation, by the numbers its rows keep.
+pub fn Phone.stamp_talk(s: Phone, c: Talk, i: u64) -> Option<u64> {
+    let b = c.pieces[i]
+    let open = c.open.lookup(b.key) ?? false
+    let h = mix(mix(mix(s.air(), b.key.hash()), b.to - b.from), (if open { 1 } else { 0 }) + (if i == 0 { 2 } else { 0 }) + (if i + 1 == c.pieces.len() { 4 } else { 0 }))
+    if i > 0 { h = mix(h, std.f32.to_bits(gap(c, i)).to_u64()) }
+    for k in b.from..b.to {
+        h = mix(h, c.list.revs[k])
+        match c.list.rows[k] {
+            // Opened, it shows what comes from elsewhere as it comes.
+            .Tool { .. } | .Thinking { .. } => if open || b.work && open { return .None }
+            .Subagent { task, .. } => if task.status is .Known(x) && x.is_live() { h = mix(h, s.beat + 1) }
+            .Assistant { key, .. } => h = mix(h, match c.docs.get_view_str(key) { .Some(d) => d.rev + 1, .None => 0 })
+            _ => {}
+        }
+    }
+    .Some(h)
+}

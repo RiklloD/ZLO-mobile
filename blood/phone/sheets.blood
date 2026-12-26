@@ -1,0 +1,327 @@
+/// What rises from the foot of the screen: the things to do with a conversation, the new one, the models, and
+/// what a conversation has going on beside its words.
+namespace zlo.phone
+
+fn sheet(s: Phone, mut v: ui.View<Msg>) {
+    let .Some(x) = s.sheet else { return }
+    let p = s.l.p
+    v.col("veil", ui.Box { style: v.style(ui.Style { bg: .Some(zlo.kit.rgb(0x000000).with_alpha(if p.light { 0.32 } else { 0.6 })) }), w: .Fill, h: .Fill, justify: .End, pad: pad(6.0, s.top + 24.0, 6.0, 6.0 + s.bottom) }) { mut v =>
+        v.on_click(.Close)
+        let st = v.style(ui.Style { bg: .Some(p.card), border_w: 1.0, border: .Some(p.border_strong.on(p.card)), radius: 24.0, clip_children: true, overlay: true })
+        v.col("sheet", ui.Box { style: st, w: .Fill, h: .Hug, max_h: s.h - s.top - s.bottom - 30.0 }) { mut v =>
+            // A press on the sheet itself is not one on the veil under it.
+            v.on_click(.Quiet)
+            v.row("grip", ui.Box { w: .Fill, h: fixed(18.0), align: .Center, justify: .Center }) { mut v => v.rect("g", ui.Box { style: v.style(ui.Style { bg: .Some(p.border_strong.on(p.card)), radius: 2.0 }), w: fixed(36.0), h: fixed(4.0) }) }
+            v.scroll("body", ui.Box { w: .Fill, h: .Hug, pad: pad(0.0, 2.0, 0.0, 14.0) }) { mut v => inner(s, mut v, x) }
+        }
+    }
+}
+
+fn heading(s: Phone, mut v: ui.View<Msg>, t: str, under: str = "") {
+    let p = s.l.p
+    v.col("title", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: pad(GUTTER, 4.0, GUTTER, 10.0) }) { mut v =>
+        zlo.kit.para(mut v, s.l, "t", t, set(18.0, 25.0, p.text, zlo.kit.SANS_SEMIBOLD))
+        v.describe_heading()
+        if !under.is_empty() { zlo.kit.para(mut v, s.l, "u", under, set(14.0, 20.0, p.muted)) }
+    }
+}
+
+fn pair(s: Phone, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    v.row("pair", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: pad(GUTTER, 14.0, GUTTER, 4.0) }) { mut v => body(mut v) }
+    let _ = s
+}
+
+fn note(s: Phone, mut v: ui.View<Msg>, key: str, words: str) { v.row(key, ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, 10.0, GUTTER, 10.0) }) { mut v => zlo.kit.para(mut v, s.l, "t", words, set(14.0, 20.0, s.l.p.muted)) } }
+
+fn inner(s: Phone, mut v: ui.View<Msg>, x: Sheet) {
+    let p = s.l.p
+    match x {
+        .Hosts => {
+            heading(s, mut v, "Computers")
+            for i in 0..s.known.hosts.len() { let h = s.known.hosts[i]; line(s, mut v, "h$i", zlo.kit.glyphs.LAPTOP, h.label, p.text, .Use { env: h.id.clone() }, h.route, if h.active { zlo.kit.glyphs.CHECK } else { "" }) }
+            line(s, mut v, "pair", zlo.kit.glyphs.PLUS, "Pair a computer", p.text, .Go { place: .Pairing })
+        }
+        .Host { env } => {
+            let label = ""
+            let active = false
+            for h in s.known.hosts { if h.id == env { label = h.label.clone(); active = h.active } }
+            heading(s, mut v, label)
+            if active { line(s, mut v, "dev", zlo.kit.glyphs.SMARTPHONE, "Paired devices", p.text, .Go { place: .Devices }) }
+            else { line(s, mut v, "use", zlo.kit.glyphs.CHECK, "Use this computer", p.text, .Use { env: env.clone() }) }
+            line(s, mut v, "gone", zlo.kit.glyphs.TRASH_2, "Forget this computer", p.danger, .Show { sheet: .Sure { title: "Forget $label?", words: "This phone can no longer reach it until you pair again. Nothing on the computer changes.", yes: "Forget", say: .Forget { env: env.clone() } } })
+        }
+        .Filter => {
+            heading(s, mut v, "Show")
+            line(s, mut v, "all", zlo.kit.glyphs.FOLDER, "All profiles", p.text, .Filter { profile: .None }, "", if s.kept.filter.is_empty() { zlo.kit.glyphs.CHECK } else { "" })
+            for i in 0..s.profiles.len() { let f = s.profiles[i]; whose(s, mut v, i, f, s.kept.filter == f.profile_id, .Filter { profile: .Some(f.profile_id.clone()) }) }
+        }
+        .Actions { thread } => actions(s, mut v, thread)
+        .Begin => begin_sheet(s, mut v)
+        .BeginProfiles => {
+            heading(s, mut v, "Which profile?")
+            if s.profiles.len() > 8 { v.row("find", ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, 0.0, GUTTER, 6.0) }) { mut v => input(s, mut v, "who", "Search profiles") } }
+            let q = s.typed("who").lower()
+            for i in 0..s.profiles.len() { let f = s.profiles[i]; if q.is_empty() || f.display_name.lower().contains(q) { whose(s, mut v, i, f, s.begin.profile == f.profile_id, .Whom { profile: f.profile_id.clone() }) } }
+        }
+        .Models { .. } => models(s, mut v)
+        .Inspect { thread } => if s.find(thread) is .Some(i) { inspect(s, mut v, s.talks[i]) }
+        .GitFile { thread, path } => {
+            heading(s, mut v, path)
+            line(s, mut v, "diff", zlo.kit.glyphs.FILE_DIFF, "See what changed", p.text, .Diff { path: .Some(path.clone()) })
+            line(s, mut v, "stage", zlo.kit.glyphs.PLUS, "Stage", p.text, .Git { what: .Stage, path: path.clone() })
+            line(s, mut v, "unstage", zlo.kit.glyphs.MINUS, "Unstage", p.text, .Git { what: .Unstage, path: path.clone() })
+            line(s, mut v, "drop", zlo.kit.glyphs.UNDO_2, "Discard changes", p.danger, .Show { sheet: .Sure { title: "Discard the changes?", words: "$path goes back to how it was. A new file is deleted. This can't be undone.", yes: "Discard", say: .Discard { thread: thread.clone(), path: path.clone() } } })
+        }
+        .Offload { .. } => {
+            heading(s, mut v, "Continue on another computer", "It goes on there with everything said so far.")
+            let n: u64 = 0
+            for i in 0..s.links.len() { let k = s.links[i]; if !k.revoked { n += 1; line(s, mut v, "l$i", zlo.kit.glyphs.LAPTOP, k.label, p.text, .SendTo { env: k.environment_id.clone() }) } }
+            if n == 0 { note(s, mut v, "none", "No computer is linked to this one yet. Link one in ZLO on the computer.") }
+        }
+        .MoveTo { .. } => {
+            heading(s, mut v, "Move to another computer", "The conversation is copied there and opened.")
+            for i in 0..s.known.hosts.len() { let h = s.known.hosts[i]; if !h.active { line(s, mut v, "h$i", zlo.kit.glyphs.LAPTOP, h.label, p.text, .MoveTo { env: h.id.clone() }) } }
+        }
+        .Edit { item, .. } => {
+            heading(s, mut v, "Edit the message")
+            v.row("in", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v => input(s, mut v, "edit", "Message") }
+            pair(s, mut v) { mut v => push(s, mut v, "no", "Cancel", .Plain, true, .Back); push(s, mut v, "yes", "Save", .Strong, true, .Queue { item: item.clone(), what: .Save }) }
+        }
+        .Sure { title: t, words: w, yes, say } => {
+            heading(s, mut v, t, w)
+            pair(s, mut v) { mut v => push(s, mut v, "no", "Cancel", .Plain, true, .Close); push(s, mut v, "yes", yes, .Bad, true, .Do { what: say.clone() }) }
+        }
+        .Proposal => if s.cue is .Some(.Start { name, prompt, goal, elsewhere, .. }) {
+            heading(s, mut v, if name.is_empty() { "Nova suggests this work" } else { "Nova suggests work in $name" }, if elsewhere { "It would run on another computer." } else { "" })
+            v.col("what", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
+                words(s, mut v, "p", prompt, set(16.0, 24.0, p.text), s.w - 2.0 * GUTTER)
+                if goal is .Some(g) && !g.is_empty() { words(s, mut v, "g", "Done when: $g", set(14.0, 21.0, p.muted), s.w - 2.0 * GUTTER) }
+            }
+            pair(s, mut v) { mut v => push(s, mut v, "no", "Not now", .Plain, true, .Decline); push(s, mut v, "yes", "Start it", .Strong, true, .Accept) }
+        }
+    }
+}
+
+fn whose(s: Phone, mut v: ui.View<Msg>, i: u64, f: zlo.client.inbox.InboxProfile, on: bool, move msg: Msg) {
+    let p = s.l.p
+    v.row_at("who", i, ui.Box { style: v.style(press(s, 0.0)), w: .Fill, h: .Hug, min_h: 52.0, gap: 14.0, align: .Center, pad: ui.Insets.xy(GUTTER, 6.0) }) { mut v =>
+        v.on_click(move msg)
+        face(s, mut v, "f", f.profile_id, f.display_name, 30.0)
+        zlo.kit.line_fill(mut v, s.l, "t", f.display_name, set(16.0, 22.0, p.text))
+        if on { zlo.kit.icon(mut v, "c", zlo.kit.glyphs.CHECK, 17.0, p.muted) }
+    }
+}
+
+/// Nine in the morning of the day `ahead` days from now, where the person is.
+fn Phone.morning(s: Phone, ahead: i64) -> i64 { (s.day(s.now) + ahead) * 86_400_000 - s.zone * 60_000 + 9 * 3_600_000 }
+
+fn actions(s: Phone, mut v: ui.View<Msg>, thread: str) {
+    let p = s.l.p
+    let r = s.row_of(thread)
+    let name = if r is .Some(i) { title_of(s.rows[i]) } else if s.find(thread) is .Some(i) { s.talks[i].title.clone() } else { "Conversation" }
+    heading(s, mut v, name, if r is .Some(i) { s.name_of(s.rows[i].profile_id) } else { "" })
+    let state: zlo.client.inbox.InboxState = if r is .Some(i) { match s.patches.lookup(thread) { .Some(x) => x.state ?? state_of(s.rows[i]), .None => state_of(s.rows[i]) } } else { .Inbox }
+    if r is .Some(_) {
+        if state is .Settled { line(s, mut v, "back", zlo.kit.glyphs.UNDO_2, "Bring back", p.text, .Settle { thread: thread.clone(), on: false }) }
+        else {
+            line(s, mut v, "settle", zlo.kit.glyphs.CHECK, "Settle", p.text, .Settle { thread: thread.clone(), on: true })
+            line(s, mut v, "pin", if state is .Pinned { zlo.kit.glyphs.PIN_OFF } else { zlo.kit.glyphs.PIN }, if state is .Pinned { "Unpin" } else { "Pin" }, p.text, .Pin { thread: thread.clone(), on: !(state is .Pinned) })
+            if state is .Snoozed { line(s, mut v, "wake", zlo.kit.glyphs.ALARM_CLOCK, "Wake now", p.text, .Wake { thread: thread.clone() }) }
+            else {
+                v.row("snooze", ui.Box { w: .Fill, h: .Hug, min_h: 52.0, gap: 8.0, align: .Center, pad: ui.Insets.xy(GUTTER, 6.0) }) { mut v =>
+                    zlo.kit.icon(mut v, "i", zlo.kit.glyphs.ALARM_CLOCK, 19.0, p.muted)
+                    v.spacer("g", fixed(4.0), fixed(0.0))
+                    chip(s, mut v, "h", "1 h", false, .Snooze { thread: thread.clone(), until: s.now + 3_600_000 })
+                    chip(s, mut v, "l", "4 h", false, .Snooze { thread: thread.clone(), until: s.now + 4 * 3_600_000 })
+                    chip(s, mut v, "t", "Tomorrow", false, .Snooze { thread: thread.clone(), until: s.morning(1) })
+                    // 1970 began on a Thursday, so day 4 was a Monday.
+                    chip(s, mut v, "w", "Monday", false, .Snooze { thread: thread.clone(), until: s.morning(7 - ((s.day(s.now) + 3) % 7)) })
+                }
+            }
+            if r is .Some(i) && status_of(s.rows[i]) is .Some(.Done) | .Some(.Woke) { line(s, mut v, "read", zlo.kit.glyphs.CIRCLE_CHECK, "Mark as read", p.text, .MarkRead { thread: thread.clone() }) }
+        }
+    }
+    let open = if s.talk() is .Some(i) { s.talks[i].thread == thread } else { false }
+    if open {
+        zlo.kit.hairline(mut v, "r1", p.border.on(p.card))
+        line(s, mut v, "fork", zlo.kit.glyphs.GIT_FORK, "Fork the conversation", p.text, .Fork { summary: false }, "A copy that goes its own way")
+        line(s, mut v, "short", zlo.kit.glyphs.GIT_FORK, "Fork with a summary", p.text, .Fork { summary: true }, "It starts from what matters so far")
+        line(s, mut v, "off", zlo.kit.glyphs.LAPTOP, "Continue on another computer", p.text, .Show { sheet: .Offload { thread: thread.clone() } })
+    }
+    if s.known.hosts.len() > 1 { line(s, mut v, "move", zlo.kit.glyphs.ARROW_LEFT_RIGHT, "Move to another computer", p.text, .Show { sheet: .MoveTo { thread: thread.clone() } }) }
+    zlo.kit.hairline(mut v, "r2", p.border.on(p.card))
+    line(s, mut v, "delete", zlo.kit.glyphs.TRASH_2, "Delete", p.danger, .Show { sheet: .Sure { title: "Delete “$name”?", words: "The conversation goes away on every device. This can't be undone.", yes: "Delete", say: .Delete { thread: thread.clone() } } })
+}
+
+fn begin_sheet(s: Phone, mut v: ui.View<Msg>) {
+    let p = s.l.p
+    let b = s.begin
+    v.col("begin", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: pad(GUTTER, 2.0, GUTTER, 0.0) }) { mut v =>
+        let name = if b.profile.is_empty() { "Pick a profile" } else { s.name_of(b.profile) }
+        v.row("whom", ui.Box { style: v.style(press(s, 10.0)), w: .Hug, h: fixed(48.0), gap: 10.0, align: .Center }) { mut v =>
+            v.on_click(.Show { sheet: .BeginProfiles })
+            face(s, mut v, "f", b.profile, name, 30.0)
+            zlo.kit.line(mut v, s.l, "t", name, set(16.0, 22.0, p.text, zlo.kit.SANS_SEMIBOLD))
+            zlo.kit.icon(mut v, "m", zlo.kit.glyphs.CHEVRON_DOWN, 15.0, p.muted)
+        }
+        input(s, mut v, "start", "What should it do?")
+        if b.goal { input(s, mut v, "goal", "What does done look like?") }
+        files(s, mut v, b.files)
+        v.row("how", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+            if b.route is .Some((provider, model, effort)) { model_pill(s, mut v, "", provider, model, text(effort)) } else { chip(s, mut v, "model", "Model", false, .Show { sheet: .Models { thread: "" } }, "", true) }
+            chip(s, mut v, "goal", "Goal", b.goal, .Goal, zlo.kit.glyphs.TARGET)
+            chip(s, mut v, "tree", "Worktree", b.worktree, .Worktree, zlo.kit.glyphs.GIT_BRANCH)
+        }
+        if !b.why.is_empty() { zlo.kit.para(mut v, s.l, "why", b.why, set(14.0, 20.0, p.danger)) }
+        v.row("go", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            tool(s, mut v, "add", "Attach a file", zlo.kit.glyphs.PAPERCLIP, p.muted, .Attach, 19.0)
+            push(s, mut v, "start", if b.sending { "Starting…" } else { "Start" }, .Strong, true, .Start, "", b.sending || (s.typed("start").is_empty() && b.files.is_empty()))
+        }
+    }
+}
+
+fn models(s: Phone, mut v: ui.View<Msg>) {
+    let p = s.l.p
+    heading(s, mut v, "Model")
+    v.row("find", ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, 0.0, GUTTER, 4.0) }) { mut v => input(s, mut v, "model", "Search models or providers") }
+    if s.catalog.is_empty() { note(s, mut v, "wait", "Loading…"); return }
+    let q = s.typed("model").lower()
+    // The efforts stand at the top, where the pick is confirmed.
+    for r in s.catalog {
+        if r.provider != s.pick.provider || s.pick.model.is_empty() { continue }
+        let all = r.efforts_for(s.pick.model)
+        if !all.is_empty() {
+            v.row("effort", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: pad(GUTTER, 4.0, 0.0, 4.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                for i in 0..all.len() { chip(s, mut v, "e$i", if all[i] == "xhigh" { "X-high" } else { named(all[i]) }, s.pick.effort == all[i], .Effort { to: all[i].clone() }) }
+            }
+        }
+        v.row("use", ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, 6.0, GUTTER, 2.0) }) { mut v => push(s, mut v, "go", "Use ${model_name(s.pick.model)}", .Strong, true, .Apply) }
+    }
+    // A catalogue can be hundreds long: what is drawn is what a thumb would scroll, and the search finds the rest.
+    let left: u64 = 60
+    let more: u64 = 0
+    for k in 0..s.catalog.len() {
+        let r = s.catalog[k]
+        if !r.authenticated { continue }
+        let own = q.is_empty() || r.name.lower().contains(q)
+        let fit: Vec<u64> = [i for i in 0..r.models.len() if own || r.models[i].lower().contains(q)]
+        if fit.is_empty() { continue }
+        if left > 0 { v.row_at("p", k, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: pad(GUTTER, 14.0, GUTTER, 4.0) }) { mut v => logo(s, mut v, "l", if r.brand is .Some(x) { x } else { r.provider }, 15.0); zlo.kit.line(mut v, s.l, "t", r.name, set(13.0, 18.0, p.muted, zlo.kit.SANS_MEDIUM)) } }
+        for i in fit {
+            if left == 0 { more += 1; continue }
+            left -= 1
+            let m = r.models[i]
+            line(s, mut v, "m$k-$i", "", model_name(m), p.text, .Model { provider: r.provider.clone(), model: m.clone() }, "", if s.pick.provider == r.provider && s.pick.model == m { zlo.kit.glyphs.CHECK } else { "" })
+        }
+    }
+    if left == 60 { note(s, mut v, "none", if q.is_empty() { "No provider is signed in on this computer. Sign in to one in ZLO there." } else { "No model has that name." }) }
+    if more > 0 { note(s, mut v, "more", "$more more. Search for them by name.") }
+}
+
+fn inspect(s: Phone, mut v: ui.View<Msg>, c: Talk) {
+    let p = s.l.p
+    let tasks = if c.around.tasks is .Some(t) { t.tasks.len() } else { 0 }
+    let queued = if c.around.queue is .Some(q) { q.items.len() } else { 0 }
+    v.row("parts", ui.Box { w: .Fill, h: fixed(44.0), gap: 4.0, pad: ui.Insets.xy(GUTTER - 10.0, 0.0) }) { mut v =>
+        under_tab(s, mut v, 0, "Tasks", tasks, s.part is .Tasks, .Part { to: .Tasks })
+        under_tab(s, mut v, 1, "Queue", queued, s.part is .Queue, .Part { to: .Queue })
+        under_tab(s, mut v, 2, "Git", if c.git is .Some(g) { g.changes.len() } else { 0 }, s.part is .Git, .Part { to: .Git })
+    }
+    zlo.kit.hairline(mut v, "rule", p.border.on(p.card))
+    match s.part {
+        .Tasks => {
+            if c.lineage is .Some(l) {
+                if l.delegated_from is .Some(t) && !t.parent_thread_id.is_empty() { line(s, mut v, "up", zlo.kit.glyphs.CORNER_LEFT_UP, "The conversation it belongs to", p.text, .Open { thread: t.parent_thread_id.clone() }) }
+                if l.forked_from is .Some(f) { line(s, mut v, "from", zlo.kit.glyphs.GIT_FORK, "Forked from another conversation", p.text, .Open { thread: f.source_thread.clone() }) }
+                for i in 0..l.forks.len() { line(s, mut v, "fork$i", zlo.kit.glyphs.GIT_FORK, "A fork of this conversation", p.text, .Open { thread: text(l.forks[i].target_thread) }) }
+            }
+            if tasks == 0 { note(s, mut v, "none", "No tasks. Work it hands to other agents shows here.") }
+            if c.around.tasks is .Some(all) { for i in 0..all.tasks.len() { task(s, mut v, i, all.tasks[i]) } }
+        }
+        .Queue => {
+            if c.around.queue is .Some(q) {
+                if q.held { v.row("held", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: pad(GUTTER, 8.0, 10.0, 0.0) }) { mut v => zlo.kit.line_fill(mut v, s.l, "t", "The queue is on hold.", set(14.0, 20.0, p.warning)); push(s, mut v, "go", "Let it go on", .Quiet, false, .Hold { on: false }) } }
+                for i in 0..q.items.len() {
+                    let m = q.items[i]
+                    v.col_at("q", i, ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, 10.0, 6.0, 0.0) }) { mut v =>
+                        words(s, mut v, "t", m.text, set(15.0, 22.0, p.text), s.w - GUTTER - 26.0, 4)
+                        if m.is_sending() { zlo.kit.line(mut v, s.l, "s", "Sending…", set(13.0, 30.0, p.muted)) }
+                        else {
+                            v.row("do", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                                push(s, mut v, "now", "Send now", .Quiet, false, .Queue { item: m.id.clone(), what: .Now })
+                                v.space()
+                                if i > 0 { tool(s, mut v, "up", "Move up", zlo.kit.glyphs.CHEVRON_UP, p.muted, .Queue { item: m.id.clone(), what: .Up }, 17.0) }
+                                if i + 1 < q.items.len() { tool(s, mut v, "down", "Move down", zlo.kit.glyphs.CHEVRON_DOWN, p.muted, .Queue { item: m.id.clone(), what: .Down }, 17.0) }
+                                tool(s, mut v, "edit", "Edit", zlo.kit.glyphs.PENCIL, p.muted, .Show { sheet: .Edit { thread: c.thread.clone(), item: m.id.clone() } }, 16.0)
+                                tool(s, mut v, "x", "Remove", zlo.kit.glyphs.CLOSE, p.muted, .Queue { item: m.id.clone(), what: .Remove }, 16.0)
+                            }
+                        }
+                    }
+                }
+            }
+            if queued == 0 { note(s, mut v, "none", "Nothing is queued. What you queue is sent when the current turn ends.") }
+            v.row("add", ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, 8.0, GUTTER, 4.0) }) { mut v => input(s, mut v, "queue", "Queue a follow-up") }
+            if queued > 0 {
+                v.row("all", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(GUTTER - 10.0, 0.0) }) { mut v =>
+                    if c.around.queue is .Some(q) && !q.held { push(s, mut v, "hold", "Hold", .Quiet, false, .Hold { on: true }) }
+                    push(s, mut v, "clear", "Clear all", .Quiet, false, .Show { sheet: .Sure { title: "Clear the queue?", words: "What is queued is not sent.", yes: "Clear", say: .ClearQueue { thread: c.thread.clone() } } })
+                }
+            }
+        }
+        .Git => git(s, mut v, c)
+    }
+}
+
+fn task(s: Phone, mut v: ui.View<Msg>, i: u64, t: zlo.client.orchestration.TaskView) {
+    let p = s.l.p
+    v.row_at("task", i, ui.Box { style: v.style(press(s, 0.0)), w: .Fill, h: .Hug, min_h: 54.0, gap: 12.0, align: .Center, pad: pad(GUTTER, 7.0, 6.0, 7.0) }) { mut v =>
+        if t.child_thread_id is .Some(id) { v.on_click(.Open { thread: id.clone() }) }
+        let known = t.status.known()
+        if t.is_live() { dots(s, mut v, "m", 16.0, p.warning) } else { zlo.kit.icon(mut v, "m", if known is .Some(.Completed) { zlo.kit.glyphs.CIRCLE_CHECK } else { zlo.kit.glyphs.CIRCLE_X }, 17.0, if known is .Some(.Completed) { p.success } else if known is .Some(.Failed) { p.danger } else { p.faint }) }
+        v.col("w", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            zlo.kit.line_fill(mut v, s.l, "t", if t.title.is_empty() { "Task" } else { t.title }, set(15.0, 21.0, p.text, zlo.kit.SANS_MEDIUM))
+            let end = t.finished_at ?? s.now
+            let took = running(end - (t.started_at ?? t.created_at))
+            let more = if t.error is .Some(e) && !e.is_empty() { first_prose(e) } else if t.summary is .Some(x) && !x.is_empty() { first_prose(x) } else { "" }
+            zlo.kit.line_fill(mut v, s.l, "u", if more.is_empty() { took } else { "$took · $more" }, set(13.0, 18.0, p.muted))
+        }
+        if t.is_live() && !t.cancel_requested { tool(s, mut v, "x", "Cancel this task", zlo.kit.glyphs.SQUARE, p.muted, .CancelTask { task: t.task_id.clone() }, 15.0) }
+    }
+}
+
+fn git(s: Phone, mut v: ui.View<Msg>, c: Talk) {
+    let p = s.l.p
+    let .Some(g) = c.git else { note(s, mut v, "none", if !c.git_why.is_empty() { c.git_why } else { "Loading…" }); return }
+    v.row("branch", ui.Box { w: .Fill, h: .Hug, gap: 9.0, align: .Center, pad: pad(GUTTER, 4.0, 6.0, 0.0) }) { mut v =>
+        zlo.kit.icon(mut v, "i", zlo.kit.glyphs.GIT_BRANCH, 16.0, p.muted)
+        zlo.kit.line_fill(mut v, s.l, "t", if g.branch.ahead + g.branch.behind == 0 { g.branch.name } else { "${g.branch.name}  ↑${g.branch.ahead} ↓${g.branch.behind}" }, set(14.0, 20.0, p.text, zlo.kit.MONO))
+        tool(s, mut v, "again", "Read again", zlo.kit.glyphs.REFRESH_CW, if s.busy.contains("git") { p.faint } else { p.muted }, .Git { what: .Refresh, path: "" }, 17.0)
+    }
+    v.row("scope", ui.Box { w: .Fill, h: .Hug, gap: 6.0, pad: pad(GUTTER, 2.0, 0.0, 6.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let all: [(zlo.client.thread_repo.GitDiffScope, str); 4] = [(.Working, "All"), (.Staged, "Staged"), (.Unstaged, "Unstaged"), (.Turn, "This turn")]
+        for i in 0u64..4 { if i < 3 || g.checkpoint { chip(s, mut v, "s$i", all[i].1, all[i].0 == c.scope, .Scope { to: all[i].0 }) } }
+    }
+    if g.changes.is_empty() { note(s, mut v, "clean", "Nothing has changed.") } else { line(s, mut v, "all", zlo.kit.glyphs.FILE_DIFF, "See all changes", p.text, .Diff { path: .None }, "", zlo.kit.glyphs.CHEVRON_RIGHT) }
+    let n = std.num.min<u64>(g.changes.len(), 80)
+    for i in 0..n {
+        let f = g.changes[i]
+        let staged = f.index != " " && f.index != "?"
+        let loose = f.worktree != " "
+        if (c.scope is .Staged && !staged) || (c.scope is .Unstaged && !loose) { continue }
+        v.row_at("f", i, ui.Box { style: v.style(press(s, 0.0)), w: .Fill, h: .Hug, min_h: 46.0, gap: 10.0, align: .Center, pad: ui.Insets.xy(GUTTER, 5.0) }) { mut v =>
+            v.on_click(.Show { sheet: .GitFile { thread: c.thread.clone(), path: f.path.clone() } })
+            let new = f.index == "?" || f.index == "A"
+            let gone = f.index == "D" || f.worktree == "D"
+            zlo.kit.line(mut v, s.l, "k", if new { "+" } else if gone { "−" } else { "±" }, set(14.0, 20.0, if new { p.success } else if gone { p.danger } else { p.warning }, zlo.kit.MONO))
+            zlo.kit.line_fill(mut v, s.l, "p", f.path, set(13.0, 19.0, p.text, zlo.kit.MONO))
+            if staged { zlo.kit.line(mut v, s.l, "s", "staged", set(12.0, 17.0, p.muted)) }
+        }
+    }
+    if g.truncated || g.changes.len() > n { note(s, mut v, "cut", "More files changed than are listed here.") }
+    v.row("turn", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(GUTTER - 10.0, 4.0) }) { mut v =>
+        if g.checkpoint {
+            push(s, mut v, "keep", "Keep this turn", .Quiet, false, .Git { what: .Keep, path: "" })
+            push(s, mut v, "undo", "Undo it", .Quiet, false, .Show { sheet: .Sure { title: "Undo this turn?", words: "Every file it changed goes back, and the files it made are deleted.", yes: "Undo", say: .UndoTurn { thread: c.thread.clone() } } })
+        } else { push(s, mut v, "mark", "Set a checkpoint", .Quiet, false, .Git { what: .Checkpoint, path: "" }) }
+    }
+}

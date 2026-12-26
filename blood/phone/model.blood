@@ -1,0 +1,667 @@
+/// What the phone knows and shows. Nothing here knows Android: orders go out through `Phone.out`,
+/// jobs through `Phone.errands`, and what comes back arrives in `hear.blood`.
+namespace zlo.phone
+
+/// The kinds of an order to Kotlin (`Bridge.call`).
+pub const JOB: u32 = 1
+/// Follows a conversation's live events; an empty name ends it.
+pub const FOLLOW: u32 = 2
+pub const PAIR: u32 = 3
+pub const COPY: u32 = 4
+pub const BROWSE: u32 = 5
+/// Calls back after `id` milliseconds with the words given.
+pub const WAKE: u32 = 6
+/// Beats every `id` milliseconds from now on; 0 is never.
+pub const BEAT: u32 = 7
+/// Keeps the app's own words (`Kept`) for the next start.
+pub const KEEP: u32 = 8
+/// Something about the computers or alerts: `Setting` words.
+pub const HOSTS: u32 = 9
+pub const PICK: u32 = 10
+pub const SCAN: u32 = 11
+pub const BUZZ: u32 = 12
+/// A profile's own picture: `a` its id, `b` what the engine sent.
+pub const PICTURE: u32 = 13
+/// The connection is tried again.
+pub const AGAIN: u32 = 14
+pub const HIDE_KEYS: u32 = 15
+pub const LEAVE: u32 = 16
+
+/// The kinds of an event from Kotlin. Each starts with a head of 24 bytes (`Phone.arrived`).
+pub const START: i32 = 1
+pub const DONE: i32 = 2
+pub const FRAME: i32 = 3
+pub const HINT: i32 = 4
+pub const LINK: i32 = 5
+pub const PAIRED: i32 = 6
+pub const LINKED: i32 = 7
+pub const AWAKE: i32 = 8
+pub const BEATS: i32 = 9
+pub const KNOWN: i32 = 10
+pub const PICKED: i32 = 11
+pub const SHOWN: i32 = 12
+pub const OPENED: i32 = 13
+
+pub struct Order { pub op: u32, pub id: u64, pub a: str = "", pub b: str = "" }
+
+@derive(Copy, Eq, Show) pub enum Shelf { Inbox, Working, Snoozed, Settled }
+@derive(Copy, Eq, Show) pub enum Tab { Inbox, Profiles, Computers }
+@derive(Copy, Eq, Show) pub enum Seg { Active, Pinned, Settled }
+@derive(Copy, Eq, Show) pub enum Sift { All, Pinned, Snoozed, Settled, Automations }
+@derive(Copy, Eq, Show) pub enum Part { Tasks, Queue, Git }
+
+/// A page over the tabs, the newest last.
+@derive(std.Eq) pub enum Place {
+    Profile { id: str }
+    /// `Phone.talks` holds it.
+    Talk { no: u64 }
+    Search
+    Devices
+    Alerts
+    Pairing
+    Diff { title: str }
+}
+
+/// What lies over a page from the foot of the screen.
+@derive(std.Eq) pub enum Sheet {
+    Hosts
+    Host { env: str }
+    Filter
+    Actions { thread: str }
+    Begin
+    BeginProfiles
+    /// For a conversation, or for the one being begun.
+    Models { thread: str }
+    Inspect { thread: str }
+    GitFile { thread: str, path: str }
+    Offload { thread: str }
+    MoveTo { thread: str }
+    Edit { thread: str, item: str }
+    /// A question before something that can't be taken back.
+    Sure { title: str, words: str, yes: str, say: Sure }
+    Proposal
+}
+
+@derive(std.Eq) pub enum Sure {
+    Delete { thread: str }
+    Forget { env: str }
+    Revoke { device: str }
+    Discard { thread: str, path: str }
+    UndoTurn { thread: str }
+    ClearQueue { thread: str }
+    Insecure { host: str }
+}
+
+@derive(std.Eq) pub enum Msg {
+    Tab { to: Tab }
+    Shelf { to: Shelf }
+    Back
+    Close
+    Show { sheet: Sheet }
+    Go { place: Place }
+    Open { thread: str }
+    Turn { dx: f32, dy: f32 }
+    Fold { key: str }
+    Filter { profile: Option<str> }
+    Seg { to: Seg }
+    Sift { to: Sift }
+    Decide { item: str, choice: str }
+    Word { item: str }
+    Pin { thread: str, on: bool }
+    Snooze { thread: str, until: i64 }
+    Wake { thread: str }
+    Settle { thread: str, on: bool }
+    MarkRead { thread: str }
+    Do { what: Sure }
+    Drop { id: str, words: str }
+    Rule { profile: str }
+    Nova
+    Accept
+    Decline
+    Cue
+    // The new conversation.
+    BeginFor { profile: str, words: str }
+    Whom { profile: str }
+    Goal
+    Worktree
+    Start
+    // A conversation.
+    Say { what: zlo.kit.DocSay }
+    Send { queue: bool }
+    Stop
+    Retry { run: str }
+    Gate { run: str, gate: str, yes: bool, always: bool }
+    Reason
+    Choose { field: str, option: str, many: bool }
+    Answer { run: str, gate: str, yes: bool }
+    Secret { id: str, yes: bool }
+    LinkIt { id: str, yes: bool }
+    Check { again: bool }
+    Earlier
+    End
+    Command { name: str, args: bool }
+    PutBack { words: str }
+    CopyText { words: str }
+    Attach
+    Unattach { ix: u64 }
+    Next { words: str }
+    // Its sheets.
+    Part { to: Part }
+    CancelTask { task: str }
+    Queue { item: str, what: QueueDo }
+    Hold { on: bool }
+    Fork { summary: bool }
+    SendTo { env: str }
+    MoveTo { env: str }
+    Git { what: GitDo, path: str }
+    Diff { path: Option<str> }
+    Scope { to: zlo.client.thread_repo.GitDiffScope }
+    Model { provider: str, model: str }
+    Effort { to: str }
+    Apply
+    // Computers.
+    Pair
+    Scan
+    Again
+    Use { env: str }
+    NewCode
+    Alert { what: str, on: bool }
+    Blocked
+    Undo
+    Quiet
+    Clear { field: str }
+}
+
+@derive(Copy, Eq, Show) pub enum QueueDo { Now, Up, Down, Remove, Save }
+@derive(Copy, Eq, Show) pub enum GitDo { Stage, Unstage, Refresh, Keep, Checkpoint }
+
+/// How the active computer stands.
+@derive(std.Eq) pub enum Link { Unpaired, Joining, Live, Broken { why: str } }
+
+/// One computer this phone is paired with, as Kotlin tells of it.
+@derive(std.Json, std.Eq) pub struct Host { pub id: str, pub label: str, pub route: str = "", pub active: bool = false, pub version: str = "" }
+@derive(std.Json, std.Eq) pub struct Known {
+    pub hosts: Vec<Host> = []
+    pub alerts: bool = false
+    pub needs: bool = true
+    pub done: bool = true
+    /// Android lets no alert through.
+    pub blocked: bool = false
+}
+
+/// What this app keeps between two starts, beside the computers.
+@derive(std.Json) pub struct Kept {
+    pub drafts: Map<str, str> = Map.new()
+    pub profile: str = ""
+    pub filter: str = ""
+}
+
+/// The strongest thing a row stands for, each with a shape of its own.
+@derive(Copy, Eq, Show) pub enum Mark { Asks, Stopped, News, Working, Waiting, Awake, Read }
+
+/// How a word is meant; the colour never says it alone.
+@derive(Copy, Eq, Show) pub enum Tone { Plain, Quiet, Asks, Bad, Good, Busy }
+
+pub struct Sub { pub thread: str, pub title: str, pub mark: Mark, pub line: str, pub logo: str }
+
+/// A conversation as a list draws it. Every word is chosen when the data comes in, so drawing one is only drawing it.
+pub struct Card {
+    pub thread: str
+    pub title: str
+    pub mark: Mark
+    pub line: str = ""
+    pub tone: Tone = .Quiet
+    pub from: str = ""
+    pub logos: Vec<str> = []
+    pub at: i64
+    /// Works since `at`: the time runs.
+    pub runs: bool = false
+    pub far: Option<(u32, u32)> = .None
+    pub added: u32 = 0
+    pub removed: u32 = 0
+    pub file: str = ""
+    pub pinned: bool = false
+    pub subs: Vec<Sub> = []
+    /// It can be put away with a swipe.
+    pub settles: bool = false
+    /// Settled already: its button brings it back.
+    pub past: bool = false
+    pub state: zlo.client.inbox.InboxState = .Inbox
+}
+
+pub struct Choice { pub id: str, pub label: str, pub detail: str = "", pub said: str = "" }
+
+/// Something that waits for the person's yes, no or words.
+pub struct Ask {
+    pub item: str
+    pub thread: str
+    pub title: str
+    pub from: str
+    pub at: i64
+    pub stopped: bool = false
+    pub why: str = ""
+    pub exactly: str = ""
+    pub change: str = ""
+    pub blocks: u32 = 0
+    pub choices: Vec<Choice> = []
+    /// Its choices stand under each other, each with its own words.
+    pub list: bool = false
+    pub words: bool = false
+    pub elsewhere: str = ""
+}
+
+/// One row of any list in the app.
+pub enum Item {
+    Title { key: str, words: str, count: u64, filter: bool }
+    Head { key: str, words: str, count: u64 }
+    Near { key: str, words: str }
+    Ask { key: str, ask: Ask }
+    Card { key: str, card: Card, rule: bool }
+    Note { key: str, words: str }
+    More { key: str, words: str, say: Msg }
+    Profile { key: str, id: str, name: str, about: str, said: Vec<(str, Tone)>, rule: bool }
+    Face { key: str, id: str, name: str, about: str, standing: str }
+    Idea { key: str, profile: str, words: str }
+    Dated { key: str, id: str, words: str, when: str }
+    Held { key: str, id: str, words: str, under: str }
+    Rule { key: str, profile: str }
+    Segs { key: str }
+    Computer { key: str, ix: u64 }
+    Line { key: str, icon: str, words: str, say: Msg }
+    Pairing { key: str }
+    Device { key: str, id: str, words: str, under: str, own: bool }
+    Code { key: str }
+    Alerts { key: str }
+    Diff { key: str, words: str, tone: Tone, no: u32 }
+}
+
+pub fn Item.key(i: Item) -> view str from { i } {
+    match i {
+        .Title { key, .. } => key
+        .Head { key, .. } => key
+        .Near { key, .. } => key
+        .Ask { key, .. } => key
+        .Card { key, .. } => key
+        .Note { key, .. } => key
+        .More { key, .. } => key
+        .Profile { key, .. } => key
+        .Face { key, .. } => key
+        .Idea { key, .. } => key
+        .Dated { key, .. } => key
+        .Held { key, .. } => key
+        .Rule { key, .. } => key
+        .Segs { key } => key
+        .Computer { key, .. } => key
+        .Line { key, .. } => key
+        .Pairing { key } => key
+        .Device { key, .. } => key
+        .Code { key } => key
+        .Alerts { key } => key
+        .Diff { key, .. } => key
+    }
+}
+
+pub struct List { pub items: Vec<Item> = [], pub prints: Vec<u64> = [], pub feed: zlo.kit.Feed }
+
+/// How far past the window rows are laid out, in points: a little more than a hard fling moves in one frame.
+const PAST: f32 = 220.0
+
+pub fn near(move f: zlo.kit.Feed) -> zlo.kit.Feed { let g = move f; g.near(PAST); g }
+
+fn List.new(guess: f32) -> List {
+    let f = near(zlo.kit.Feed.from_top())
+    f.guess = guess
+    List { feed: move f }
+}
+
+pub fn List.put(mut l: List, move items: Vec<Item>) {
+    let keys: Vec<str> = [i.key().to_owned() for i in items]
+    l.prints = [i.print() for i in items]
+    l.items = move items
+    l.feed.sync(keys)
+}
+
+/// A reply's parsed text, kept while its row does not change.
+pub struct Read { pub rev: u64, pub doc: zlo.kit.Doc }
+
+/// What the transcript draws as one: a row, or a stretch of work folded together.
+pub struct Piece { pub key: str, pub from: u64, pub to: u64, pub work: bool }
+
+pub struct Talk {
+    pub no: u64
+    pub thread: str
+    pub title: str
+    pub profile: str
+    pub profile_id: str = ""
+    /// The conversation it was handed on from.
+    pub parent: Option<str> = .None
+    pub nova: bool = false
+    pub t: zlo.client.transcript.Transcript
+    pub list: zlo.client.transcript.RowList
+    pub pieces: Vec<Piece> = []
+    pub docs: Map<str, Read> = Map.new()
+    pub feed: zlo.kit.Feed
+    pub open: Map<str, bool> = Map.new()
+    /// Read from the computer, not only from what was kept.
+    pub fresh: bool = false
+    pub loaded: bool = false
+    pub live: bool = false
+    pub why: str = ""
+    pub reading: bool = false
+    /// Something changed while it was being read.
+    pub stale: bool = false
+    pub older: bool = false
+    pub around: Around = Around {}
+    pub lineage: Option<zlo.client.orchestration.Lineage> = .None
+    pub files: Vec<File> = []
+    pub sending: bool = false
+    /// The answers picked so far in an open form, by question.
+    pub picks: Map<str, Vec<str>> = Map.new()
+    pub reason: bool = false
+    pub git: Option<zlo.client.thread_repo.GitStatusView> = .None
+    pub git_why: str = ""
+    pub scope: zlo.client.thread_repo.GitDiffScope = .Working
+    pub next: Vec<str> = []
+}
+
+/// A file chosen for a message.
+pub struct File { pub name: str, pub mime: str, pub size: u64, pub data: str }
+
+pub struct Toast { pub words: str, pub bad: bool = false, pub undo: Option<str> = .None, pub no: u64 }
+
+/// What the person did to a row that the computer has not told of yet.
+pub struct Patch { pub state: Option<zlo.client.inbox.InboxState> = .None, pub until: Option<i64> = .None, pub gone: bool = false, pub read: bool = false, pub sent: bool = false }
+
+/// The conversation being begun.
+pub struct Begin {
+    pub profile: str = ""
+    pub goal: bool = false
+    pub worktree: bool = false
+    pub route: Option<(str, str, Option<str>)> = .None
+    pub files: Vec<File> = []
+    pub sending: bool = false
+    pub why: str = ""
+    pub thread: Option<str> = .None
+    pub id: str = ""
+    /// The idea it came from.
+    pub from: str = ""
+}
+
+/// What Nova asked an open app to do.
+pub enum Cue {
+    Start { profile: str, name: str, prompt: str, goal: Option<str>, elsewhere: bool }
+    Go { words: str, place: Option<Place>, thread: Option<str>, tab: Option<Tab> }
+    Note { words: str }
+}
+
+/// One thing typed into, by name. The node that shows it has the same key.
+pub struct Field { pub name: str, pub at: ui.Id = ui.Id.none(), pub e: ui.android.Editor }
+
+@derive(Copy) pub struct Counts { pub inbox: u64 = 0, pub working: u64 = 0, pub snoozed: u64 = 0, pub settled: u64 = 0 }
+
+/// A model as it is being picked.
+pub struct Pick { pub provider: str = "", pub model: str = "", pub effort: str = "" }
+
+pub struct Phone {
+    pub l: zlo.kit.Look
+    pub out: Vec<Order> = []
+    pub errands: Vec<Errand> = []
+    priv nonce: str = "00000000-0000-4000-8000-"
+    priv count: u64 = 0
+    priv asked: Map<u64, Job> = Map.new()
+    /// Wall time less the event clock, in milliseconds.
+    priv ahead: i64 = 0
+    pub now: i64 = 0
+    /// Minutes this place is before UTC.
+    pub zone: i64 = 0
+    pub beat: u64 = 0
+    priv pace: u64 = 0
+    pub w: f32 = 400.0
+    pub h: f32 = 800.0
+    pub top: f32 = 0.0
+    pub bottom: f32 = 0.0
+    pub typing: bool = false
+    pub started: bool = false
+
+    pub env: str = ""
+    pub label: str = ""
+    pub link: Link = .Joining
+    pub known: Known = Known {}
+    pub kept: Kept = Kept {}
+    pub channel: str = ""
+    pub limits: zlo.client.wire.AttachmentLimits = zlo.client.wire.AttachmentLimits {}
+    pub commands: Vec<zlo.client.wire.CommandInfo> = []
+
+    pub rows: Vec<zlo.client.inbox.InboxRow> = []
+    pub profiles: Vec<zlo.client.inbox.InboxProfile> = []
+    pub map: Option<zlo.client.mission.MissionMap> = .None
+    pub requests: Vec<zlo.client.peer.AgentRequestView> = []
+    pub loaded: bool = false
+    /// The map is what the computer says now: only then is anything answered on it.
+    pub fresh: bool = false
+    priv tag_rows: str = ""
+    priv tag_map: str = ""
+    priv reading: bool = false
+    priv stale: bool = false
+    pub patches: Map<str, Patch> = Map.new()
+    /// Decisions and notes the person dealt with, on their way.
+    pub hidden: std.Set<str> = std.Set.new()
+    priv seen: std.Set<str> = std.Set.new()
+    pub ledger: Map<str, zlo.client.mission.MissionLedgerRow> = Map.new()
+
+    pub tab: Tab = .Inbox
+    pub shelf: Shelf = .Inbox
+    pub seg: Seg = .Active
+    pub sift: Sift = .All
+    pub places: Vec<Place> = []
+    pub sheet: Option<Sheet> = .None
+    pub talks: Vec<Talk> = []
+    pub home: List
+    pub faces: List
+    pub hosts: List
+    pub profile: List
+    pub found: List
+    pub devices: List
+    pub diff: List
+    pub open: Map<str, bool> = Map.new()
+    pub counts: Counts = Counts {}
+    pub waits: u64 = 0
+
+    pub search: Vec<zlo.client.history.HistoryThreadResult> = []
+    pub searched: str = ""
+    pub device_list: Vec<zlo.client.environment_access.DeviceSummary> = []
+    pub code: str = ""
+    pub code_until: i64 = 0
+    pub catalog: Vec<zlo.client.orchestration.RouteProvider> = []
+    pub pick: Pick = Pick {}
+    pub links: Vec<zlo.client.peer.PeerLinkSummary> = []
+    pub part: Part = .Tasks
+    pub begin: Begin = Begin {}
+    pub cue: Option<Cue> = .None
+    pub toast: Option<Toast> = .None
+    pub busy: std.Set<str> = std.Set.new()
+    pub pairing: bool = false
+    pub why: str = ""
+    pub insecure: str = ""
+    pub fields: Vec<Field> = []
+    pub focus: str = ""
+    pub pictures: Map<str, u32> = Map.new()
+    /// A row being pushed aside: its key and how far.
+    pub swipe: str = ""
+    pub swiped: f32 = 0.0
+}
+
+pub fn seed(light: bool) -> zlo.kit.ThemeSeed {
+    if light {
+        zlo.kit.ThemeSeed { id: "phone-light", name: "Phone", bg: 0xfdfdfc, shell: 0xf3f2ef, raised: 0xe9e8e4, card: 0xffffff, text: 0x1c1b1a, muted: 0x5f5e5a, faint: 0x8f8d88, accent: 0xb44108, danger: 0xdc2626, warning: 0xb45309, success: 0x15803d }
+    } else {
+        zlo.kit.ThemeSeed { id: "phone", name: "Phone", bg: 0x050505, shell: 0x050505, raised: 0x1a1a1a, card: 0x0f0f0f, text: 0xededed, muted: 0x9e9e9e, faint: 0x666666, accent: 0xff8a4c, danger: 0xf87171, warning: 0xfbbf24, success: 0x4ade80 }
+    }
+}
+
+fn typed(name: str, hint: str, keys: ui.android.Keyboard, action: ui.android.ReturnKey) -> Field {
+    Field { name: name.clone(), e: ui.android.Editor { placeholder: hint.clone(), keyboard: keys, action, face: zlo.kit.SANS, size: 16.0, line_height: 22.0, caret_rgb: .Some(0xff8a4c) } }
+}
+
+pub fn Phone.new() -> Phone {
+    let s = Phone {
+        l: zlo.kit.Look { p: zlo.kit.Palette.from_seed(seed(false)), hair: 0.5 }
+        home: List.new(96.0), faces: List.new(76.0), hosts: List.new(80.0), profile: List.new(72.0)
+        found: List.new(72.0), devices: List.new(64.0), diff: List.new(18.0)
+        fields: [
+            typed("entry", "Message or / for commands", .Message, .Newline), typed("address", "mac.tailabc123.ts.net", .Link, .Go),
+            typed("code", "XXXX-XXXX-XXXX", .Plain, .Done), typed("search", "Search conversations", .Text, .Search),
+            typed("start", "What should it do?", .Message, .Newline), typed("goal", "What does done look like?", .Text, .Done),
+            typed("rule", "Something all its work should know", .Text, .Done), typed("reason", "What should it do instead?", .Text, .Done),
+            typed("secret", "", .Password, .Done), typed("other", "Or in your own words", .Text, .Done), typed("queue", "Queue a follow-up…", .Text, .Send),
+            typed("model", "Search models or providers", .Text, .Search), typed("who", "Search profiles", .Text, .Search), typed("edit", "", .Message, .Newline),
+        ]
+    }
+    s.dress(false)
+    s
+}
+
+fn Phone.dress(mut s: Phone, light: bool) { s.l.p = zlo.kit.Palette.from_seed(seed(light)); s.ink() }
+
+/// An empty field shows its hint, which the declaration paints in the field's own ink.
+pub fn Phone.ink(mut s: Phone) {
+    let light = s.l.p.light
+    let (ink, hint): (u32, u32) = if light { (0x1c1b1a, 0x8f8d88) } else { (0xededed, 0x7a7a7a) }
+    for i in 0..s.fields.len() {
+        s.fields[i].e.hint_rgb = hint
+        s.fields[i].e.rgb = if s.fields[i].e.value.is_empty() { hint } else { ink }
+    }
+}
+
+pub fn Phone.ix(s: Phone, name: str) -> u64 { s.fields.find_index({ f => f.name == name }) ?? 0 }
+pub fn Phone.typed(s: Phone, name: str) -> str { zlo.client.words.trim(s.fields[s.ix(name)].e.value).to_owned() }
+pub fn Phone.write(mut s: Phone, name: str, words: str) { let i = s.ix(name); let n = words.len(); s.fields[i].e.set(words.clone(), n, n) }
+
+pub fn Phone.order(mut s: Phone, op: u32, a: str = "", b: str = "", id: u64 = 0) { s.out.push(Order { op, id, a: a.clone(), b: b.clone() }) }
+
+/// Hands `job` to a worker, for the computer that is active now.
+pub fn Phone.ask(mut s: Phone, move job: Job) {
+    if s.env.is_empty() { return }
+    s.count += 1
+    s.asked.insert(s.count, job.clone())
+    s.errands.push(Errand { no: s.count, env: s.env.clone(), job: move job })
+}
+
+/// An id the gateway takes for one action: the same words sent twice under it arrive once.
+pub fn Phone.action(mut s: Phone) -> str {
+    s.count += 1
+    let hex = "0123456789abcdef"
+    let tail: Vec<u8> = []
+    for i in 0u64..12 { tail.push(hex.byte((s.count >> ((11 - i) * 4)) & 15)) }
+    "${s.nonce}${std.text.from_utf8_lossy(tail)}"
+}
+
+pub fn Phone.tell(mut s: Phone, words: str, bad: bool = false, undo: Option<str> = .None) {
+    s.count += 1
+    s.toast = .Some(Toast { words: words.clone(), bad, undo: undo.clone(), no: s.count })
+    s.order(WAKE, "toast ${s.count}", "", if bad || undo is .Some(_) { 5000 } else { 2800 })
+}
+
+/// The open conversation, when the page on top is one.
+pub fn Phone.talk(s: Phone) -> Option<u64> {
+    if s.places.is_empty() { return .None }
+    if s.places[s.places.len() - 1] is .Talk { no } { return s.talks.find_index({ c => c.no == no }) }
+    .None
+}
+
+pub fn Phone.find(s: Phone, thread: str) -> Option<u64> { s.talks.find_index({ c => c.thread == thread }) }
+
+pub fn Phone.name_of(s: Phone, profile: str) -> str {
+    for p in s.profiles { if p.profile_id == profile { return p.display_name.clone() } }
+    profile.clone()
+}
+
+pub fn Phone.row_of(s: Phone, thread: str) -> Option<u64> { s.rows.find_index({ r => r.thread_id == thread }) }
+
+/// The words, or none.
+pub fn text(o: Option<str>) -> str { match o { .Some(t) => t.clone(), .None => "" } }
+
+pub fn title_of(r: zlo.client.inbox.InboxRow) -> str {
+    match r.title { .Some(t) => if t.trim_view().is_empty() { "New conversation" } else { t.clone() }, .None => "New conversation" }
+}
+pub fn state_of(r: zlo.client.inbox.InboxRow) -> zlo.client.inbox.InboxState { r.state.known() ?? .Inbox }
+pub fn status_of(r: zlo.client.inbox.InboxRow) -> Option<zlo.client.inbox.InboxStatus> { match r.status { .Some(x) => x.known(), .None => .None } }
+
+/// For the end of a row: "now", "14m", "2h", "3d".
+pub fn short(ms: i64) -> str {
+    let m = std.num.max<i64>(ms, 0) / 60_000
+    if m < 1 { "now" } else if m < 60 { "${m}m" } else if m < 1_440 { "${m / 60}h" } else { "${m / 1_440}d" }
+}
+
+/// Work that runs, to the second: "2m 25s".
+pub fn running(ms: i64) -> str {
+    let t = std.num.max<i64>(ms, 0) / 1000
+    if t < 60 { "${t}s" } else if t < 3600 { "${t / 60}m ${t % 60}s" } else { "${t / 3600}h ${(t / 60) % 60}m" }
+}
+
+/// "14 min", "1 h 36 min", "3 days".
+pub fn span(ms: i64) -> str {
+    let all = std.num.max<i64>(ms, 0) / 60_000
+    let (d, h, m) = (all / 1440, all / 60, all % 60)
+    if d > 1 { "$d days" } else if d == 1 { "a day" } else if h == 0 { if m == 0 { "under a minute" } else { "$m min" } } else if m == 0 || h >= 6 { "$h h" } else { "$h h $m min" }
+}
+
+pub const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+pub const WEEK: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+/// The day `ms` falls on where the person is, counted from 1970.
+pub fn Phone.day(s: Phone, ms: i64) -> i64 { floor_div(ms + s.zone * 60_000, 86_400_000) }
+fn floor_div(a: i64, b: i64) -> i64 { let q = a / b; if a % b < 0 { q - 1 } else { q } }
+
+/// Year, month and day of a day counted from 1970 (Hinnant's `civil_from_days`).
+pub fn civil(day: i64) -> (i64, i64, i64) {
+    let z = day + 719_468
+    let era = floor_div(z, 146_097)
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, doy - (153 * mp + 2) / 5 + 1)
+}
+
+/// The day of `2027-01-14`; none when it is not one.
+pub fn day_of(text: str) -> Option<i64> {
+    if text.len() != 10 { return .None }
+    let y = std.num.parse_u64(text[0..4].clone()) ?? return .None
+    let m = std.num.parse_u64(text[5..7].clone()) ?? return .None
+    let d = std.num.parse_u64(text[8..10].clone()) ?? return .None
+    if m < 1 || m > 12 || d < 1 || d > 31 { return .None }
+    let yy = y.to_i64() - if m <= 2 { 1 } else { 0 }
+    let era = floor_div(yy, 400)
+    let yoe = yy - era * 400
+    let mp = (m.to_i64() + 9) % 12
+    let doy = (153 * mp + 2) / 5 + d.to_i64() - 1
+    .Some(era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468)
+}
+
+/// "Today", "Tomorrow", "Yesterday", "Monday" within a week ahead, else "14 January".
+pub fn Phone.day_words(s: Phone, day: i64) -> str {
+    let today = s.day(s.now)
+    let n = day - today
+    if n == 0 { return "Today" }
+    if n == 1 { return "Tomorrow" }
+    if n == -1 { return "Yesterday" }
+    if n >= 2 && n <= 6 { return WEEK[(floor_div(day + 3, 1) % 7).to_u64()].clone() }
+    let (y, m, d) = civil(day)
+    let (this, _, _) = civil(today)
+    if y == this { "$d ${MONTHS[(m - 1).to_u64()]}" } else { "$d ${MONTHS[(m - 1).to_u64()]} $y" }
+}
+
+/// The first line of Markdown that says something in plain words, 160 letters at most.
+pub fn first_prose(text: str) -> str {
+    let fenced = false
+    for raw in text.split("\n") {
+        let l = raw.trim_view()
+        if l.starts_with("```") { fenced = !fenced; continue }
+        if fenced || l.is_empty() { continue }
+        let words = zlo.client.transcript.plain_line(l.to_owned(), 160)
+        if !words.trim_view().is_empty() { return words }
+    }
+    ""
+}

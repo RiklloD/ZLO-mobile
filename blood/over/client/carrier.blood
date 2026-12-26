@@ -1,0 +1,63 @@
+/// On a phone Android makes the requests: its TLS and its certificates, and the key never comes to
+/// Blood. `Connection.base_url` names the computer; Kotlin knows its address. This file and the
+/// functions `build.sh` takes out of `http.blood` and `send.blood` are all that differs from the
+/// desktop app's client.
+namespace zlo.client
+
+pub extern service Carrier {
+    /// Asks and waits. Answers the length of the body, or less than 0 when none came; `meta` is filled as `Meta` says.
+    fn ask(env: [u8], method: [u8], path: [u8], kind: [u8], body: [u8], have: [u8], timeout_ms: u64, mut meta: [u8]) -> i64 = "zlo_phone_ask"
+    /// The body of the last answer on this thread, or the words of what went wrong.
+    fn take(mut out: [u8]) -> i64 = "zlo_phone_take"
+}
+
+/// `[status u32][retry-after i32, below 0 for none][length of the tag u32][the tag]`
+priv const META: u64 = 268
+
+priv fn verb(m: http.Method) -> str { match m { .Get => "GET", .Post => "POST", .Put => "PUT", .Delete => "DELETE", _ => "GET" } }
+
+priv fn taken(n: u64) -> Vec<u8> needs { Carrier } {
+    let out: Vec<u8> = [0u8 for _ in 0..n]
+    if n > 0 { let _ = Carrier.take(mut out) }
+    out
+}
+
+pub fn carried(c: Client, method: http.Method, path: str, kind: str, body: [u8], have: str, timeout_ms: u64) -> Answer needs { Wire } fails { Failure } {
+    let meta: Vec<u8> = [0u8 for _ in 0..META]
+    let n = Carrier.ask(std.bytes.of_str(c.conn.base_url), std.bytes.of_str(verb(method)), std.bytes.of_str(path), std.bytes.of_str(kind), body, std.bytes.of_str(have), timeout_ms, mut meta)
+    let status = std.bytes.load_u32_le(meta, 0).to_u16()
+    let words = taken(std.num.max<i64>(if n < 0 { 0 - n - 1 } else { n }, 0).to_u64())
+    if n < 0 { fail Failure { message: std.text.from_utf8_lossy(words), ..Failure.of_kind(.NotThere) } }
+    let wait = std.bytes.load_u32_le(meta, 4).to_i32()
+    let long = std.num.min<u64>(std.bytes.load_u32_le(meta, 8).to_u64(), META - 12)
+    Answer { status, retry_after: if wait < 0 { .None } else { .Some(wait.to_u64()) }, body: move words, tag: std.text.from_utf8_lossy(meta[12..12 + long]) }
+}
+
+/// The same with all of its answer. With `have`, the tag of what is held already, a 304 is one too: nothing else is new.
+pub fn Client.answered(c: Client, method: http.Method, path: str, body: str, have: str, timeout_ms: u64 = 30_000) -> Answer
+    needs { Wire } fails { Failure } {
+    loop (attempt: u64 = 0) {
+        let a = carried(c, method, path, if body.is_empty() { "" } else { "application/json" }, std.bytes.of_str(body), have, timeout_ms)?
+        if a.status >= 200u16 && a.status < 300u16 || a.status == 304u16 && !have.is_empty() { return a }
+        if a.status == 429u16 && attempt < MAX_RATE_LIMIT_RETRIES {
+            std.tasks.sleep(std.time.millis(retry_delay_ms(a.retry_after, attempt).to_i64())) catch { _ => fail Failure.of_kind(.Cancelled) }
+            continue(attempt + 1)
+        }
+        fail Failure.from_status(a.status, std.text.from_utf8_lossy(a.body))
+    }
+}
+
+pub fn send_once(c: Client, method: http.Method, path: str, body: str, timeout_ms: u64, max_bytes: u64 = 67_108_864) -> Answer
+    needs { Wire } fails { Failure } {
+    let a = carried(c, method, path, if body.is_empty() { "" } else { "application/json" }, std.bytes.of_str(body), "", timeout_ms)?
+    if a.body.len() > max_bytes { fail Failure.decode("it is too large") }
+    a
+}
+
+/// Posts `data` as `content_type` and answers the bytes of a 2xx.
+pub fn send_file(c: Client, path: str, content_type: str, move data: Vec<u8>, timeout_ms: u64 = 60_000) -> Vec<u8>
+    needs { Wire } fails { Failure } {
+    let a = carried(c, .Post, path, content_type, data, "", timeout_ms)?
+    if a.status < 200u16 || a.status >= 300u16 { fail Failure.from_status(a.status, std.text.from_utf8_lossy(a.body)) }
+    a.body
+}

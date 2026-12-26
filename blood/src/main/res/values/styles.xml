@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Zlo" parent="android:Theme.Material.NoActionBar">
+        <!-- The app's own ground, so that the window shows no other colour before the first frame. -->
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="ground">#FDFDFC</color>
+</resources>
