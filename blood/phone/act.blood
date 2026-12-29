@@ -310,7 +310,7 @@ pub fn Phone.on(mut s: Phone, move msg: Msg) {
         .Turn { dx, dy } => { let _ = dx; if s.sheet is .None { let _ = s.pull_list(-dy) }; s.pane.held = false }
         .Fold { key } => if s.talk() is .Some(i) { let was = s.talks[i].open.lookup(key) ?? false; s.talks[i].open.insert(key, !was) } else { let was = s.open.lookup(key) ?? false; s.open.insert(key, !was) }
         .Seg { to } => { s.seg = to; if to is .Settled && s.places.len() > 0 && s.places[s.places.len() - 1] is .Profile { id } && s.map is .Some(_) { let p = id.clone(); s.ask(.Ledger { profile: .Some(p), query: .None, cursor: .None }) }; s.refresh() }
-        .Sift { to } => { s.sift = to; s.arrange_found() }
+        .Sift { to } => { s.sift = to; s.arrange_found(); s.found.feed.to_start() }
         .Decide { item, choice } => s.decide(item, choice, "")
         .Word { item } => { let w = s.typed("other"); if !w.is_empty() { s.decide(item, "", w) } }
         .Pin { thread, on } => s.mark(thread, if on { .Pin } else { .Unpin }, .Some(if on { .Pinned } else { .Inbox }))
@@ -517,7 +517,7 @@ pub fn Phone.make_room(mut s: Phone) {
 
 /// Something was typed into `field`.
 pub fn Phone.typed_in(mut s: Phone, field: str) {
-    if field == "search" { s.arrange_found(); let q = s.typed("search"); if q.len() > 1 { s.order(WAKE, "search $q", "", 280) } else { s.search = [] } }
+    if field == "search" { s.arrange_found(); s.found.feed.to_start(); let q = s.typed("search"); if q.len() > 1 { s.order(WAKE, "search $q", "", 280) } else { s.search = [] } }
 }
 
 /// Send or Done was pressed on the keyboard.

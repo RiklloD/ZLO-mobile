@@ -491,6 +491,8 @@ pub struct Phone {
     /// What waits on the person, decisions first, and the results nobody has read yet, the newest first.
     pub asks: Vec<Ask> = []
     pub news: Vec<str> = []
+    /// A conversation to open once the computer is known: the app was started with it.
+    pub awaited: str = ""
     /// Counts up when something every row may show has changed.
     pub made: u64 = 0
     /// Every frame of the screen is asked for.

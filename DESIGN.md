@@ -1,5 +1,71 @@
 # ZLO Mobile
 
+The app is the garden: the same 3D garden as Mission Control on the computer, painted by the same shader from the same
+code, and one sheet of smoked glass over it. The sheet always tells of what the camera is at.
+
+This is the design since 0.11.0 (`blood/`). What the app before it looked like is under "The Kotlin app" at the end.
+
+## The one idea
+
+- The camera is the navigation. The whole garden is home, a planet is a profile, a moon is a conversation, the lantern is Nova.
+- One sheet, three rests: a sentence at the foot, half the page, all but a strip. A conversation keeps a strip of its planet over it.
+- One line at the foot, always in the thumb's place. Its words go to Nova, or to the profile the person is at.
+- Back is always one step out, down to the whole garden. So is a tap on bare sand, and a pull on the sheet's head.
+- No tabs, no second place for the same thing. Computers are behind the computer's name, everything else behind the lens.
+
+## What a finger does
+
+| Where | Way | What |
+| --- | --- | --- |
+| Garden | sideways | turns it; at a planet a flick goes to the next one |
+| Garden | up, down | moves the sheet |
+| Garden | two fingers | in to a planet, out to the whole |
+| Garden | rest | a planet: give it work. A moon: what can be done with it |
+| Sheet | up, down | the sheet rises first, then its list scrolls; back the same way |
+| Row | left, right | settle, later |
+| Row | rest | everything that can be done with it |
+| Walk | left, right | the next card, the one before |
+
+A tick is felt at every threshold and something heavier when a thing is done (`Screen.feel`).
+
+## The walk
+
+"Go through all 4" takes the person from card to card, the camera flying to each planet: decisions first, then what
+stopped, then new results. A light carries an answer to its planet. It ends with the whole garden and a word on what was
+done. What is opened from a card lies over it, and Back returns to the card.
+
+On an approval every answer has the same weight and nothing is suggested. Only a question may name a pick.
+
+## Colour
+
+Colour means something. Lime waits on the person, red is broken, an ember may hang, cream is the lantern's light on what is
+at work. Everything else is the ink of the text at some strength. A profile's planet and a provider's mark have their own.
+Green and red numbers are lines of code, nowhere else.
+
+| | Dark | Light |
+| --- | --- | --- |
+| ground | #0F0F0F | #F5F4F0 |
+| text / muted / faint | #F2F2F0 / #AAA59E / #827C74 | #141413 / #524F49 / #6F6A61 |
+| waits (lime) | #DAFA9C | #3D5C06 |
+| broken | #E86F5B | #B03025 |
+| may hang | #F2A94B | #9C5A0C |
+
+## Making things
+
+- Everything lies on the glass (`pane.glass`). What is filled is a wash of the text's ink, 5 to 10 %, never a grey of its own.
+- One filled button on a page: lime when something waits (`Kind.Lit`), else the text's own ink (`Kind.Strong`).
+- A profile's face is its planet (`garden.face`), a state is its moon (`garden.mark`), progress is the garden's ring. They are
+  small paintings of the same shader, made once.
+- Host Grotesk, as on the computer. A sentence 22 to 27, a title 16, words 14 to 16, at least 12.
+- Whatever is pressed is at least 44 points high.
+- Names in the garden: planets where the rig puts them, moons under their moon and only on bare sand. None while the camera dives.
+- Wider than tall: the sheet stands at the right, all of its height.
+- Motion off in Android's settings: everything is where it goes to at once. A phone that can't paint the garden gets plain discs.
+
+## The Kotlin app
+
+What follows is about the app up to 0.9 (`app/`, `core/ui`, `feature/`).
+
 One plane, with hairlines and small neutral steps for structure. Keep the chrome quiet.
 Use monochrome actions, brand colours for identity and ember for attention.
 No shadows, gradients, coloured idle surfaces or separate effort buttons.

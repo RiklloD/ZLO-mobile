@@ -131,6 +131,8 @@ fn Phone.look_now(s: Phone, now_ns: u64) -> zlo.mission.orrery.Look {
     let p = s.l.p
     let y = s.pane.y.x
     let (focus, selected) = s.where_at()
+    // A computer from before Mission Control has profiles and no planets: the camera stays over the whole of it.
+    if focus is .Some(id) && s.garden.sky.planet(id) is .None { focus = .None; selected = .None }
     let slim = s.is_slim()
     let nova = if s.talk() is .Some(i) { s.talks[i].nova } else { false }
     // A strip over a conversation is lower than the garden's camera reckons with: its middle is what counts.

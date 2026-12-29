@@ -2,13 +2,12 @@
 
 Android app for [ZLO](https://github.com/RiklloD/ZLO): what your computers are working on, in your pocket, over Tailscale.
 
-- **Inbox** — what waits on you, with the answers right there, then new results and everything else. Swipe left to settle; hold a row to snooze or pin it. Its shelves hold what is working, snoozed and settled, by day.
-- **Profiles** — each profile with its projects, and what came of the last ones.
-- **Computers** — the computers this phone is paired with, paired devices and background alerts.
+- **The garden** — Mission Control's own, in 3D: a planet for each profile, a moon for each conversation, a lantern for Nova. Turn it with a finger, tap or pinch into a planet, flick to the next one.
+- **The sheet** — over the garden, always about what you are looking at. At home it says in a sentence how the day stands, then what waits on you, new results and what is at work. Swipe a row left to settle it, right for later; hold it for everything else.
+- **The walk** — "Go through all" takes you from planet to planet, one decision or result at a time.
+- **The line** — at the foot of the screen: ask Nova, or give a profile work. Hold a planet to do the same.
 
-The plus button starts a project in a profile, or asks Nova. Model choice, queue, subagents, Git and moving to another computer are in the conversation.
-
-A computer whose ZLO is from before Mission Control has the same three tabs with plain conversations.
+Behind the lens at the top is every profile and conversation; behind the computer's name are the computers this phone is paired with, paired devices and background alerts. Model choice, queue, subagents, Git and moving to another computer are in the conversation.
 
 ## Install
 
@@ -22,7 +21,7 @@ Download `zlo-mobile.apk` from the [latest release](https://github.com/RiklloD/Z
 
 ## Build
 
-The app is written in Blood, in [`blood/`](blood/README.md), with the desktop app's own client. It needs JDK 17, the Android SDK (platform 36), its NDK, Blood 0.0.23 and a checkout of ZLO.
+The app is written in Blood, in [`blood/`](blood/README.md), with the desktop app's own client. It needs JDK 17, the Android SDK (platform 36), its NDK, Blood 0.0.23, naga 30 and a checkout of ZLO.
 
 ```bash
 export ANDROID_NDK_HOME=/path/to/ndk/28.2.13676358 ZLO_REPO=/path/to/ZLO

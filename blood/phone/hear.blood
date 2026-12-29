@@ -43,7 +43,7 @@ pub fn Phone.arrived(mut s: Phone, kind: i32, data: [u8], t_ns: u64) {
             s.arrange_hosts()
         }
         PICKED => s.picked(body)
-        OPENED => { let t = std.text.from_utf8_lossy(body); if !t.is_empty() { s.sheet = .None; s.open(t) } }
+        OPENED => { let t = std.text.from_utf8_lossy(body); if t.is_empty() { return }; if s.env.is_empty() { s.awaited = t } else { s.sheet = .None; s.open(t) } }
         _ => {}
     }
 }
@@ -104,6 +104,7 @@ priv fn Phone.moved_over(mut s: Phone, env: str) {
     if env.is_empty() { return }
     // What it last said shows before it answers.
     s.ask(.Home { inbox: "", map: "", kept: true })
+    if !s.awaited.is_empty() { let thread = std.mem.replace(mut s.awaited, ""); s.open(thread) }
 }
 
 /// Asks every paired computer how busy it is, while the person looks at them.
