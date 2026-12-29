@@ -7,8 +7,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -18,7 +16,6 @@ import android.provider.Settings
 import android.util.AtomicFile
 import android.util.Base64
 import android.view.HapticFeedbackConstants
-import android.view.View
 import com.zlo.mobile.BuildConfig
 import com.zlo.mobile.core.model.ConnectionStatus
 import com.zlo.mobile.core.model.PairClient
@@ -34,6 +31,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import org.bloodlang.ui.BloodView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -46,7 +44,7 @@ import java.util.UUID
  * One open window's side of the bridge: it carries out the orders of `phone/model.blood` and tells the
  * view what happened. The numbers here are those of that file.
  */
-class Screen(private val activity: Activity, private val engine: Engine, private val view: View, private val post: (Int, ByteArray) -> Boolean) {
+class Screen(private val activity: Activity, private val engine: Engine, private val view: BloodView, private val post: (Int, ByteArray) -> Boolean) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val main = Handler(Looper.getMainLooper())
     private val words = AtomicFile(File(activity.filesDir, "blood.json"))
@@ -94,6 +92,7 @@ class Screen(private val activity: Activity, private val engine: Engine, private
     /** A turn of the phone is not leaving, so the streams wait a moment before they end. */
     fun hide() {
         shown = false
+        tilt.stop()
         main.removeCallbacks(beating)
         main.postDelayed(rest, 700)
         scanner?.stop()
@@ -107,6 +106,7 @@ class Screen(private val activity: Activity, private val engine: Engine, private
 
     fun end() {
         main.removeCallbacksAndMessages(null)
+        tilt.stop()
         scanner?.close()
         engine.wanted(front = false)
         scope.cancel()
@@ -125,12 +125,23 @@ class Screen(private val activity: Activity, private val engine: Engine, private
             HOSTS -> scope.launch { host(a, b) }
             PICK -> main.post { pick() }
             SCAN -> main.post(::scan)
-            BUZZ -> main.post { view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS) }
-            PICTURE -> scope.launch { picture(a, b) }
+            BUZZ -> main.post { view.performHapticFeedback(feel(a)) }
+            RATE -> main.post { view.setBoostAnimations(id == 1L) }
+            TILT -> main.post { if (id == 1L && shown) tilt.start() else tilt.stop() }
             AGAIN -> scope.launch { engine.active.invalidate(); engine.active.call { it.target }; stands(engine.store.connectionStatus.value) }
             LEAVE -> main.post { activity.finish() }
         }
     }
+
+    /** What a hand feels: a tick at a threshold, something heavier when a thing is done. */
+    private fun feel(what: String): Int = when {
+        what == "tick" -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
+        what == "done" && Build.VERSION.SDK_INT >= 30 -> HapticFeedbackConstants.GESTURE_END
+        Build.VERSION.SDK_INT >= 30 -> HapticFeedbackConstants.CONFIRM
+        else -> HapticFeedbackConstants.LONG_PRESS
+    }
+
+    private val tilt = Tilt(activity) { x, y -> send(TILTED, (x.toLong() and 0xFFFFFFFFL) or (y.toLong() shl 32), 0, NOTHING) }
 
     private val beating = object : Runnable {
         override fun run() { send(BEATS, 0, 0, NOTHING); if (shown && every > 0) main.postDelayed(this, every) }
@@ -284,22 +295,6 @@ class Screen(private val activity: Activity, private val engine: Engine, private
         }
     }
 
-    private suspend fun picture(key: String, profile: String) {
-        val path = "/api/webchat/v2/profiles/${Uri.encode(profile)}/icon"
-        val doc = engine.active.call { engine.api.raw(it.target, "GET", path, "", NOTHING, "", 20_000) }.getOrNull()?.takeIf { it.status == 200 } ?: return
-        runCatching {
-            val data = Base64.decode(JSONObject(String(doc.body)).getString("data_base64"), Base64.DEFAULT)
-            val size = BitmapFactory.Options().apply { inJustDecodeBounds = true; BitmapFactory.decodeByteArray(data, 0, data.size, this) }
-            if (size.outWidth <= 0) return
-            val how = BitmapFactory.Options().apply { inSampleSize = maxOf(1, Integer.highestOneBit(maxOf(size.outWidth, size.outHeight) / SIDE)) }
-            val whole = BitmapFactory.decodeByteArray(data, 0, data.size, how) ?: return
-            val side = Bitmap.createScaledBitmap(whole, SIDE, SIDE, true).copy(Bitmap.Config.ARGB_8888, false)
-            val pixels = ByteBuffer.allocate(SIDE * SIDE * 4)
-            side.copyPixelsToBuffer(pixels)
-            send(SHOWN, 0, SIDE, "$key\n".toByteArray() + pixels.array())
-        }
-    }
-
     private fun browse(link: String) {
         val uri = Uri.parse(link)
         if (uri.scheme?.lowercase() !in setOf("http", "https", "mailto")) return
@@ -316,7 +311,6 @@ class Screen(private val activity: Activity, private val engine: Engine, private
 
     companion object {
         private val NOTHING = ByteArray(0)
-        private const val SIDE = 132
         private const val MOST = 32 * 1024 * 1024
         private const val CHOSEN = 71
         private const val MAY_SEE = 72
@@ -324,10 +318,10 @@ class Screen(private val activity: Activity, private val engine: Engine, private
         private const val JOB = 1; private const val FOLLOW = 2; private const val PAIR = 3; private const val COPY = 4
         private const val BROWSE = 5; private const val WAKE = 6; private const val BEAT = 7; private const val KEEP = 8
         private const val HOSTS = 9; private const val PICK = 10; private const val SCAN = 11; private const val BUZZ = 12
-        private const val PICTURE = 13; private const val AGAIN = 14; private const val LEAVE = 16
+        private const val AGAIN = 14; private const val LEAVE = 16; private const val RATE = 17; private const val TILT = 18
         private const val START = 1; private const val DONE = 2; private const val FRAME = 3; private const val HINT = 4
         private const val LINK = 5; private const val PAIRED = 6; private const val LINKED = 7; private const val AWAKE = 8
-        private const val BEATS = 9; private const val KNOWN = 10; private const val PICKED = 11; private const val SHOWN = 12
-        private const val OPENED = 13; private const val LIGHT = 14
+        private const val BEATS = 9; private const val KNOWN = 10; private const val PICKED = 11
+        private const val OPENED = 13; private const val LIGHT = 14; private const val TILTED = 15
     }
 }

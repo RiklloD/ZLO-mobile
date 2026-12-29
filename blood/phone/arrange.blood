@@ -16,12 +16,12 @@ fn mark_of(status: Option<zlo.client.inbox.InboxStatus>) -> Mark {
     }
 }
 
-fn mark_of_task(t: zlo.client.mission.MapTask) -> Mark {
+fn mark_of_task(t: zlo.client.mission.MapTask, now: i64) -> Mark {
     match t.state.known() {
         .Some(.NeedsYou) => .Asks
         .Some(.Broken) => .Stopped
         .Some(.NewResult) => .News
-        .Some(.Working) => .Working
+        .Some(.Working) => if snag(text(t.live_verb), t.pulse, t.plan, now).is_empty() { .Working } else { .Hangs }
         .Some(.Queued) | .Some(.Limited) => .Waiting
         _ => .Read
     }
@@ -71,9 +71,9 @@ fn Phone.task_line(s: Phone, t: zlo.client.mission.MapTask) -> str {
     }
 }
 
-/// What work that runs is at.
-fn Phone.doing_line(s: Phone, p: zlo.client.mission.MapProject) -> str {
-    if p.runs_on is .Some(at) && !at.reachable { return if at.label.is_empty() { "Its computer is away" } else { "${at.label} is away" } }
+/// What work that runs is at, and whether it may hang.
+fn Phone.doing_line(s: Phone, p: zlo.client.mission.MapProject) -> (str, bool) {
+    if p.runs_on is .Some(at) && !at.reachable { return (if at.label.is_empty() { "Its computer is away" } else { "${at.label} is away" }, false) }
     let (verb, since, stuck) = (text(p.live_verb), p.working_since, "")
     if p.working_since is .Some(_) { stuck = snag(verb, p.pulse, p.plan, s.now) }
     let newest: u64 = 0
@@ -85,8 +85,8 @@ fn Phone.doing_line(s: Phone, p: zlo.client.mission.MapProject) -> str {
         if p.live_verb is .None && t.activity_seq >= newest { newest = t.activity_seq; verb = text(t.live_verb) }
         if since is .None { since = t.working_since }
     }
-    if !busy { for t in p.tasks { if t.state is .Known(.Limited) { return limited(t.limit_reset_at, s.now) } } }
-    doing(verb, stuck, since, s.now)
+    if !busy { for t in p.tasks { if t.state is .Known(.Limited) { return (limited(t.limit_reset_at, s.now), false) } } }
+    (doing(verb, stuck, since, s.now), !stuck.is_empty())
 }
 
 /// How far work is, by its own steps or else by its tasks.
@@ -174,7 +174,7 @@ fn Phone.card(s: Phone, d: Dealt, i: u64, projects: Map<str, (u64, u64, bool)>, 
     for e in r.engines { let l = logo_of(e); if !l.is_empty() && !logos.contains(l) && logos.len() < 3 { logos.push(move l) } }
     let out = Card {
         thread: r.thread_id.clone(), title: title_of(r), mark, logos: move logos
-        from: if named { s.name_of(r.profile_id) } else { "" }
+        home: if named { r.profile_id.clone() } else { "" }, from: if named { s.name_of(r.profile_id) } else { "" }
         at: if mark is .Working { r.working_since ?? r.last_activity_at } else if state is .Settled { r.settled_at ?? r.last_activity_at } else { r.last_activity_at }
         runs: mark is .Working && r.working_since is .Some(_)
         pinned: state is .Pinned, state
@@ -182,13 +182,13 @@ fn Phone.card(s: Phone, d: Dealt, i: u64, projects: Map<str, (u64, u64, bool)>, 
     }
     if projects.lookup(r.thread_id) is .Some((a, b, parked)) && s.map is .Some(m) {
         let p = if parked { m.profiles[a].parked_projects[b] } else { m.profiles[a].projects[b] }
-        if mark is .Working { out.line = s.doing_line(p); out.far = far_of(p) }
+        if mark is .Working { let (words, hangs) = s.doing_line(p); out.line = words; out.far = far_of(p); if hangs { out.mark = .Hangs } }
         else {
             out.line = unmarked(result(p.outcome, p.outcome_source))
             if p.changed is .Some(c) && c.files > 0 && !c.undone { out.added = c.added; out.removed = c.removed }
             if !p.made.is_empty() { out.file = p.made[0].name.clone() }
         }
-        for t in p.tasks { out.subs.push(Sub { thread: t.thread_id.clone(), title: if t.title.is_empty() { "Untitled task" } else { t.title.clone() }, mark: mark_of_task(t), line: s.task_line(t), logo: logo_of(t.engine) }) }
+        for t in p.tasks { out.subs.push(Sub { thread: t.thread_id.clone(), title: if t.title.is_empty() { "Untitled task" } else { t.title.clone() }, mark: mark_of_task(t, s.now), line: s.task_line(t), logo: logo_of(t.engine) }) }
     }
     if out.subs.is_empty() && d.under.get_view_str(r.thread_id) is .Some(kids) {
         for n in 0..kids.len() {
@@ -225,7 +225,7 @@ fn Phone.ask_of(s: Phone, a: zlo.client.mission.AttentionItem) -> Ask {
     let from = s.name_of(a.profile_id)
     let under = (match a.task_title { .Some(t) => t.clone(), .None => a.project_title.clone() })
     let out = Ask {
-        item: a.source_ref.clone(), thread: a.thread_id.clone(), title: a.question.clone(), from: if from.is_empty() { under.clone() } else { "$from · $under" }
+        item: a.source_ref.clone(), thread: a.thread_id.clone(), title: a.question.clone(), home: a.profile_id.clone(), from: if from.is_empty() { under.clone() } else { "$from · $under" }
         at: a.raised_at, stopped: if kind is .Some(k) { is_stopped(k) } else { false }, why: text(a.why), blocks: a.blocks
     }
     if out.stopped { out.title = under.clone(); if out.why.is_empty() { out.why = a.question.clone() } else { out.why = if kind is .Some(.CheckFailed) { out.why.clone() } else { first_prose(out.why) } } }
@@ -259,25 +259,19 @@ fn Phone.ask_of(s: Phone, a: zlo.client.mission.AttentionItem) -> Ask {
     out
 }
 
-fn title(words: str, count: u64) -> Item { .Title { key: "title", words: words.clone(), count, filter: true } }
 fn head(key: str, words: str, count: u64) -> Item { .Head { key: key.clone(), words: words.clone(), count } }
 
-fn put_cards(mut out: Vec<Item>, move all: Vec<Card>) {
-    let n = all.len()
-    let i: u64 = 0
-    for c in move all { i += 1; let key = c.thread.clone(); out.push(.Card { key, card: move c, rule: i < n }) }
-}
+fn put_cards(mut out: Vec<Item>, move all: Vec<Card>) { for c in move all { let key = c.thread.clone(); out.push(.Card { key, card: move c }) } }
 
 /// The inbox and everything counted from it.
 pub fn Phone.arrange(mut s: Phone) {
     let d = deal(s.patched())
     let projects = s.projects()
-    let only = s.kept.filter.clone()
-    let named = only.is_empty()
     let asks: Vec<Item> = []
     let told: std.Set<str> = std.Set.new()
     let stopped: std.Set<str> = std.Set.new()
     s.waits = 0
+    s.asks = []
     if s.map is .Some(m) {
         // What waits for a decision before what has stopped; in each the computer's own order.
         for last in 0u64..2 {
@@ -288,6 +282,7 @@ pub fn Phone.arrange(mut s: Phone) {
                 if halt { let _ = stopped.insert(a.root_thread_id.clone()) }
                 if s.hidden.contains(a.source_ref) { continue }
                 if !halt { s.waits += 1 }
+                s.asks.push(s.ask_of(a))
                 asks.push(.Ask { key: "ask:${a.source_ref}", ask: s.ask_of(a) })
             }
         }
@@ -301,31 +296,30 @@ pub fn Phone.arrange(mut s: Phone) {
         if status_of(r) is .Some(.NeedsInput) && !is_parked(r) && r.side_chat_of is .None && r.moved_to is .None && !told.contains(r.thread_id) {
             let c = s.card(d, i, projects, true)
             s.waits += 1
-            asks.push(.Card { key: "wait:${c.thread}", card: move c, rule: true })
+            asks.push(.Card { key: "wait:${c.thread}", card: move c })
         }
     }
     for i in d.roots {
         let r = d.rows[i]
-        if !only.is_empty() && r.profile_id != only { continue }
         match state_of(r) {
-            .Snoozed => snoozed.push(s.card(d, i, projects, named))
-            .Settled => settled.push(s.card(d, i, projects, named))
-            .Working => working.push(s.card(d, i, projects, named))
+            .Snoozed => snoozed.push(s.card(d, i, projects, true))
+            .Settled => settled.push(s.card(d, i, projects, true))
+            .Working => working.push(s.card(d, i, projects, true))
             _ => {
                 main += 1
                 if status_of(r) is .Some(.NeedsInput) || stopped.contains(r.thread_id) { continue }
-                let c = s.card(d, i, projects, named)
+                let c = s.card(d, i, projects, true)
                 if c.mark is .News | .Awake { news.push(move c) } else if c.pinned { pinned.push(move c) } else { earlier.push(move c) }
             }
         }
     }
     news.sort_by({ (a: Card, b: Card) -> Ordering => b.at.cmp(a.at) })
     settled.sort_by({ (a: Card, b: Card) -> Ordering => b.at.cmp(a.at) })
+    s.news = [c.thread.clone() for c in news]
     s.counts = Counts { inbox: main, working: working.len(), snoozed: snoozed.len(), settled: settled.len() }
-    let out: Vec<Item> = []
+    let out: Vec<Item> = [.Day { key: "day" }, .Shelves { key: "shelves" }]
     match s.shelf {
         .Inbox => {
-            out.push(title("Inbox", main))
             if s.map is .Some(m) {
                 let today = s.day(s.now)
                 for p in m.profiles { for x in p.dates { if day_of(x.day) is .Some(day) && (day == today || day == today + 1) && !s.hidden.contains(x.date_id) { out.push(.Near { key: "near:${x.date_id}", words: "${s.day_words(day)} · ${x.what}" }) } } }
@@ -336,11 +330,11 @@ pub fn Phone.arrange(mut s: Phone) {
             if !pinned.is_empty() { out.push(head("h-pins", "Pinned", 0)); put_cards(mut out, move pinned) }
             if !earlier.is_empty() { out.push(head("h-rest", "Earlier", 0)); put_cards(mut out, move earlier) }
         }
-        .Working => { out.push(title("Working", working.len())); put_cards(mut out, move working) }
-        .Snoozed => { out.push(title("Snoozed", snoozed.len())); put_cards(mut out, move snoozed) }
-        .Settled => { out.push(title("Settled", settled.len())); s.put_settled(mut out, move settled) }
+        .Working => { put_cards(mut out, move working) }
+        .Snoozed => { put_cards(mut out, move snoozed) }
+        .Settled => { s.put_settled(mut out, move settled) }
     }
-    if out.len() == 1 { out.push(.Note { key: "none", words: if !s.loaded { if s.link is .Broken { .. } { "Your computer can't be reached." } else { "Loading…" } } else { match s.shelf { .Inbox => "Nothing waits for you.", .Working => "Nothing is at work.", .Snoozed => "Nothing is snoozed.", .Settled => "What you settle is kept here." } } }) }
+    if out.len() == 2 { out.push(.Note { key: "none", words: if !s.loaded { if s.link is .Broken { .. } { "Your computer can't be reached." } else { "Loading…" } } else { match s.shelf { .Inbox => "Nothing here yet. What your agents do shows up in this list.", .Working => "Nothing is at work.", .Snoozed => "Nothing is snoozed.", .Settled => "What you settle is kept here." } } }) }
     s.home.put(move out)
 }
 
@@ -357,49 +351,35 @@ fn Phone.put_settled(s: Phone, mut out: Vec<Item>, move all: Vec<Card>) {
             if !l.made.is_empty() { c.file = l.made[0].name.clone() }
         }
         let key = c.thread.clone()
-        out.push(.Card { key, card: move c, rule: true })
+        out.push(.Card { key, card: move c })
     }
 }
 
-/// At most two things a profile has to say.
-fn Phone.said(s: Phone, p: zlo.client.mission.MapProfile, m: zlo.client.mission.MissionMap) -> Vec<(str, Tone)> {
-    let (asks, broken, news, busy): (u64, u64, u64, u64) = (0, 0, 0, 0)
-    let halted: std.Set<str> = std.Set.new()
-    for a in m.attention {
-        if a.profile_id != p.profile_id || s.hidden.contains(a.source_ref) { continue }
-        let _ = halted.insert(a.root_thread_id.clone())
-        if a.kind.known() is .Some(k) && is_stopped(k) { broken += 1 } else { asks += 1 }
+/// The strongest thing a profile has to say, for under its planet.
+fn Phone.said(s: Phone, id: str) -> (str, Tone) {
+    for x in s.garden.sky.planets {
+        if x.profile_id != id || x.index >= s.garden.store.map.profiles.len() { continue }
+        let all = zlo.mission.words.under(x.tally, s.garden.store.map.profiles[x.index])
+        if all.is_empty() { break }
+        return (all[0].words.clone(), match all[0].sign { .Asks => .Asks, .Broken => .Bad, .News => .Plain, _ => .Quiet })
     }
-    for x in p.projects {
-        if halted.contains(x.lead_thread_id) { continue }
-        let runs = x.working_since is .Some(_) || x.tasks.find_index({ t => t.state is .Known(.Working) }) is .Some(_)
-        if x.state is .Known(.CompleteUnread) { news += 1 } else if runs { busy += 1 }
-    }
-    let out: Vec<(str, Tone)> = []
-    if asks == 1 { out.push(("1 waits on you", .Asks)) } else if asks > 1 { out.push(("$asks wait on you", .Asks)) }
-    if broken > 0 { out.push(("$broken stopped", .Bad)) }
-    if news > 0 && out.len() < 2 { out.push(("$news new", .Good)) }
-    if busy > 0 && out.len() < 2 { out.push(("$busy working", .Busy)) }
-    if out.is_empty() { out.push((if !p.projects.is_empty() { "All read" } else if p.settled_count == 0 && p.parked_projects.is_empty() { "No projects yet" } else { "Quiet" }, .Quiet)) }
-    out
+    ("", .Quiet)
 }
 
-pub fn Phone.arrange_faces(mut s: Phone) {
-    let out: Vec<Item> = [.Title { key: "title", words: "Profiles", count: 0, filter: false }]
-    let names: Vec<str> = []
-    for p in s.profiles { let n = text(p.section); if !names.contains(n) { names.push(move n) } }
-    names.sort_by({ (a: str, b: str) -> Ordering => if a.is_empty() != b.is_empty() { b.is_empty().cmp(a.is_empty()) } else { a.cmp(b) } })
-    for n in names {
-        if names.len() > 1 || !n.is_empty() { out.push(head("sec-$n", if n.is_empty() { "Others" } else { n }, 0)) }
-        for p in s.profiles {
-            if (text(p.section)) != n { continue }
-            let (about, said): (str, Vec<(str, Tone)>) = (short_path(text(p.folder)), [])
-            if s.map is .Some(m) { for x in m.profiles { if x.profile_id == p.profile_id { if x.standing is .Some(st) { about = st.text.clone() }; said = s.said(x, m) } } }
-            out.push(.Profile { key: "p-${p.profile_id}", id: p.profile_id.clone(), name: p.display_name.clone(), about, said, rule: true })
-        }
+const ABREAST: u64 = 4
+
+/// The planets whose names hold `q`, side by side.
+fn Phone.put_planets(s: Phone, mut out: Vec<Item>, q: str) {
+    let row: Vec<(str, str, str, Tone)> = []
+    let n: u64 = 0
+    if q.is_empty() && s.map is .Some(_) { row.push((NOVA, "Nova", "", .Quiet)) }
+    for p in s.profiles {
+        if p.profile_id == NOVA || !q.is_empty() && !p.display_name.lower().contains(q) { continue }
+        let (words, tone) = s.said(p.profile_id)
+        row.push((p.profile_id.clone(), p.display_name.clone(), words, tone))
+        if row.len() == ABREAST { out.push(.Planets { key: "planets$n", all: std.mem.replace(mut row, []) }); n += 1 }
     }
-    if s.profiles.is_empty() { out.push(.Note { key: "none", words: if s.loaded { "No profiles yet." } else { "Loading…" } }) }
-    s.faces.put(move out)
+    if !row.is_empty() { out.push(.Planets { key: "planets$n", all: move row }) }
 }
 
 pub fn Phone.arrange_profile(mut s: Phone, id: str) {
@@ -443,6 +423,8 @@ pub fn Phone.arrange_found(mut s: Phone) {
     let q = s.typed("search").lower()
     let d = deal(s.patched())
     let projects = s.projects()
+    let out: Vec<Item> = []
+    if s.sift is .All { s.put_planets(mut out, q) }
     let cards: Vec<Card> = []
     let had: std.Set<str> = std.Set.new()
     for i in 0..d.rows.len() {
@@ -461,14 +443,13 @@ pub fn Phone.arrange_found(mut s: Phone) {
             cards.push(Card { thread: h.thread_id.clone(), title: match h.title { .Some(t) => t.clone(), .None => "Conversation" }, mark: .Read, line: if h.hits.is_empty() { "" } else { zlo.client.transcript.plain_line(h.hits[0].snippet, 160) }, at: match h.updated_at { .Some(t) => t.ms, .None => 0 } })
         }
     }
-    let out: Vec<Item> = []
-    if cards.is_empty() { out.push(.Note { key: "none", words: "Nothing found." }) } else { out.push(head("n", "${cards.len()} ${if cards.len() == 1 { "conversation" } else { "conversations" }}", 0)) }
+    if cards.is_empty() { if out.is_empty() { out.push(.Note { key: "none", words: "Nothing found." }) } } else { out.push(head("n", "${cards.len()} ${if cards.len() == 1 { "conversation" } else { "conversations" }}", 0)) }
     put_cards(mut out, move cards)
     s.found.put(move out)
 }
 
 pub fn Phone.arrange_hosts(mut s: Phone) {
-    let out: Vec<Item> = [.Title { key: "title", words: "Computers", count: 0, filter: false }]
+    let out: Vec<Item> = []
     for i in 0..s.known.hosts.len() { out.push(.Computer { key: "c-${s.known.hosts[i].id}", ix: i }) }
     if !s.known.hosts.is_empty() {
         out.push(.Line { key: "devices", icon: zlo.kit.glyphs.SMARTPHONE, words: "Paired devices", say: .Go { place: .Devices } })
@@ -522,12 +503,12 @@ pub fn Phone.arrange_diff(mut s: Phone, patch: str, whole: bool) {
 /// Brings every list that can be seen up to what is known.
 pub fn Phone.refresh(mut s: Phone) {
     s.arrange()
-    if s.tab is .Profiles { s.arrange_faces() }
-    if s.tab is .Computers { s.arrange_hosts() }
+    s.walk_tidy()
     if s.places.is_empty() { return }
     match s.places[s.places.len() - 1].clone() {
         .Profile { id } => s.arrange_profile(id)
         .Search => s.arrange_found()
+        .Computers => s.arrange_hosts()
         .Devices => s.arrange_devices()
         _ => {}
     }

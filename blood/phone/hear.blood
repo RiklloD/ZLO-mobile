@@ -9,7 +9,6 @@ pub fn Phone.tick(mut s: Phone, t_ns: u64) { s.now = (t_ns / 1_000_000).to_i64()
 /// An event from Kotlin: `[id u64][status u32][unused u32][unix ms u64]` and its body.
 pub fn Phone.arrived(mut s: Phone, kind: i32, data: [u8], t_ns: u64) {
     if data.len() < HEAD { return }
-    let id = std.bytes.load_u64_le(data, 0)
     let status = std.bytes.load_u32_le(data, 8)
     s.ahead = std.bytes.load_u64_le(data, 16).to_i64() - (t_ns / 1_000_000).to_i64()
     s.tick(t_ns)
@@ -25,7 +24,7 @@ pub fn Phone.arrived(mut s: Phone, kind: i32, data: [u8], t_ns: u64) {
             // 2: the address is one of the person's own network and not encrypted; they say yes first.
             if status == 2 { s.insecure = words.clone(); s.sheet = .Some(.Sure { title: "Connect without encryption?", words: "$words isn't on your tailnet and doesn't use https. Anyone on this network could read what is sent.", yes: "Connect", say: .Insecure { host: words.clone() } }) }
             else { s.why = if status == 0 { "" } else { words.clone() } }
-            if status == 0 { s.write("address", ""); s.write("code", ""); s.places.clear(); s.tab = .Inbox }
+            if status == 0 { s.write("address", ""); s.write("code", ""); s.on(.Home) }
             s.refresh()
         }
         // A pairing link was opened or scanned: it fills the page, and the person still presses Connect.
@@ -38,13 +37,12 @@ pub fn Phone.arrived(mut s: Phone, kind: i32, data: [u8], t_ns: u64) {
             if s.known.hosts.is_empty() { s.places.clear() } else { s.places = [.Pairing] }
         }
         AWAKE => s.awake(std.text.from_utf8_lossy(body))
-        BEATS => { s.beat += 1; s.read_loads(); if s.beat % 8 == 0 || s.pace > 1000 { s.refresh() } }
+        BEATS => { s.beat += 1; s.read_loads(); s.refresh() }
         KNOWN => {
             s.known = std.json.decode_bytes<Known>(body) ?? Known {}
             s.arrange_hosts()
         }
         PICKED => s.picked(body)
-        SHOWN => if id > 0 { s.pictures.insert(std.text.from_utf8_lossy(body), id.to_u32()) }
         OPENED => { let t = std.text.from_utf8_lossy(body); if !t.is_empty() { s.sheet = .None; s.open(t) } }
         _ => {}
     }
@@ -61,6 +59,9 @@ priv fn Phone.begun(mut s: Phone, light: bool, body: [u8]) {
     s.zone = if z.starts_with("-") { 0 - n } else { n }
     s.kept = std.json.decode<Kept>(lines[2].clone()) ?? Kept {}
     s.started = true
+    // It opens on the garden, whatever was read last.
+    s.pane.rest = if s.kept.rest is .Full { .Mid } else { s.kept.rest }
+    s.pane.snap = true
     s.dress(light)
     s.refresh()
 }
@@ -95,6 +96,7 @@ priv fn Phone.moved_over(mut s: Phone, env: str) {
     s.loaded = false; s.fresh = false; s.reading = false; s.stale = false
     s.tag_rows = ""; s.tag_map = ""; s.channel = ""
     s.patches.clear(); s.hidden = std.Set.new(); s.seen = std.Set.new(); s.ledger.clear()
+    s.walk = Walk {}; s.garden.sky = zlo.mission.sky.Sky {}; s.garden.store = zlo.mission.model.Store {}
     s.places.clear(); s.talks.clear(); s.sheet = .None; s.cue = .None; s.busy = std.Set.new()
     s.catalog = []; s.links = []; s.search = []; s.device_list = []; s.code = ""; s.begin = Begin {}
     s.link = .Joining
@@ -105,7 +107,7 @@ priv fn Phone.moved_over(mut s: Phone, env: str) {
 
 /// Asks every paired computer how busy it is, while the person looks at them.
 pub fn Phone.read_loads(mut s: Phone) {
-    if !(s.tab is .Computers) || !s.places.is_empty() { return }
+    if s.places.is_empty() || !(s.places[s.places.len() - 1] is .Computers) { return }
     let ids: Vec<str> = [h.id.clone() for h in s.known.hosts]
     for id in ids { if s.busy.insert("load-$id") { s.ask(.Load { of: id.clone() }) } }
 }
@@ -140,6 +142,7 @@ priv fn Phone.hinted(mut s: Phone, status: u32, body: [u8]) {
         for v in verbs { said_by(mut next, v) }
         next.revision = std.num.max<u64>(next.revision, h.revision)
         s.map = .Some(move next)
+        s.stir(verbs)
     }
     if !quiet || behind { s.read_home(); s.ask(.Requests) } else if !verbs.is_empty() && s.places.is_empty() { s.refresh() }
 }
@@ -183,13 +186,13 @@ priv fn Phone.asked_to(mut s: Phone, d: zlo.client.mission.MissionPresentDirecti
     let with_nova = if s.talk() is .Some(i) { s.talks[i].nova } else { false }
     if !with_nova { return }
     s.cue = match act {
-        .Some(.FlyToProfile) | .Some(.OpenHistory) => if d.profile_id is .Some(p) { .Some(.Go { words: "Open ${s.name_of(p)}", place: .Some(.Profile { id: p.clone() }), thread: .None, tab: .None }) } else { .Some(.Go { words: "Open the history", place: .None, thread: .None, tab: .Some(.Inbox) }) }
-        .Some(.FlyToProject) | .Some(.OpenSheet) | .Some(.OpenFile) | .Some(.OpenChange) => if d.thread_id is .Some(t) { .Some(.Go { words: match s.row_of(t) { .Some(r) => "Open “${title_of(s.rows[r])}”", .None => "Open the conversation" }, place: .None, thread: .Some(t.clone()), tab: .None }) } else { .None }
-        .Some(.SurfaceDecision) => .Some(.Go { words: "Decide in the inbox", place: .None, thread: .None, tab: .Some(.Inbox) })
-        .Some(.CatchUp) => .Some(.Go { words: "Catch up in the inbox", place: .None, thread: .None, tab: .Some(.Inbox) })
+        .Some(.FlyToProfile) | .Some(.OpenHistory) => if d.profile_id is .Some(p) { .Some(.Go { words: "Open ${s.name_of(p)}", place: .Some(.Profile { id: p.clone() }), thread: .None }) } else { .Some(.Go { words: "Open the history", place: .None, thread: .None }) }
+        .Some(.FlyToProject) | .Some(.OpenSheet) | .Some(.OpenFile) | .Some(.OpenChange) => if d.thread_id is .Some(t) { .Some(.Go { words: match s.row_of(t) { .Some(r) => "Open “${title_of(s.rows[r])}”", .None => "Open the conversation" }, place: .None, thread: .Some(t.clone()) }) } else { .None }
+        .Some(.SurfaceDecision) => .Some(.Go { words: "Go to what waits", place: .None, thread: .None })
+        .Some(.CatchUp) => .Some(.Go { words: "Catch up", place: .None, thread: .None })
         .Some(.OpenPlace) => match d.place {
-            .Some(.Known(.Computers)) => .Some(.Go { words: "Open Computers", place: .None, thread: .None, tab: .Some(.Computers) })
-            .Some(.Known(.Activity)) | .Some(.Known(.Agents)) => .Some(.Go { words: "Open the inbox", place: .None, thread: .None, tab: .Some(.Inbox) })
+            .Some(.Known(.Computers)) => .Some(.Go { words: "Open Computers", place: .Some(.Computers), thread: .None })
+            .Some(.Known(.Activity)) | .Some(.Known(.Agents)) => .Some(.Go { words: "Go to the garden", place: .None, thread: .None })
             _ => .None
         }
         .Some(.HoldWords) | .Some(.HoldStart) => .Some(.Note { words: "This phone can't keep that until the other computer is back. Unless ZLO is open on a computer, ask again then." })
@@ -284,6 +287,7 @@ priv fn Phone.awake(mut s: Phone, words: str) {
         if s.find(words[5..].clone()) is .Some(i) && s.talk() == .Some(i) { s.read_talk(i) }
         return
     }
+    if words == "amble" { s.garden.timed = false }
     if words == "home" { s.read_home() }
 }
 
@@ -344,7 +348,15 @@ pub fn Phone.finished(mut s: Phone, move d: Done) {
         .Goal(g) => if s.find(g.thread_id) is .Some(i) { let _ = s.busy.remove("goal"); s.talks[i].around.goal = .Some(move g) } else { s.read_home() }
         .Thread { id, note } => {
             match job {
-                .Begin { .. } => { s.begin = Begin {}; s.write("start", ""); s.write("goal", ""); s.sheet = .None; s.open(id); s.read_home() }
+                .Begin { ask } => {
+                    // A light takes it to its planet; the person stays where they are.
+                    s.garden.rig.spark(ask.profile)
+                    s.begin = Begin {}; s.write("start", ""); s.write("goal", ""); s.sheet = .None
+                    s.order(HIDE_KEYS); s.order(BUZZ, "done")
+                    s.tell("${s.name_of(ask.profile)} is on it")
+                    if s.toast is .Some(t) { s.toast = .Some(Toast { words: t.words.clone(), open: .Some(id), no: t.no }) }
+                    s.read_home()
+                }
                 .Confirm { .. } => { s.cue = .None; s.sheet = .None; s.tell("It is starting on it"); s.read_home() }
                 .Nova { .. } => { let _ = s.busy.remove("nova"); s.open(id); if s.talk() is .Some(i) { s.talks[i].nova = true; s.talks[i].title = "Nova" } }
                 _ => { s.sheet = .None; s.open(id); s.read_home() }
@@ -395,7 +407,7 @@ priv fn Phone.took_home(mut s: Phone, move inbox: zlo.client.Tagged<zlo.client.i
     match move map {
         .Some(m) => {
             let zlo.client.Tagged { tag: seen, got: now } = move m
-            match move now { .Some(x) => { s.map = .Some(move x); s.tag_map = move seen }, .None => {} }
+            match move now { .Some(x) => { s.map = .Some(move x); s.tag_map = move seen; s.leaving = .None; s.plant() }, .None => {} }
             if !kept { s.fresh = true }
         }
         .None => {}
@@ -406,14 +418,13 @@ priv fn Phone.took_home(mut s: Phone, move inbox: zlo.client.Tagged<zlo.client.i
         s.saw()
         if s.stale { s.stale = false; s.read_home() }
     }
-    for p in s.profiles { if p.icon_revision is .Some(rev) { let key = "${p.profile_id}@$rev"; if s.pictures.lookup(key) is .None { s.pictures.insert(key.clone(), 0); s.order(PICTURE, key, p.profile_id) } } }
     s.refresh()
     if s.talk() is .Some(i) { s.name_talk(i) }
 }
 
 /// Tells the computer the person has its questions before them, so that Nova need not nudge. Once each.
 priv fn Phone.saw(mut s: Phone) {
-    if !s.places.is_empty() || !(s.tab is .Inbox) { return }
+    if !s.places.is_empty() { return }
     let new: Vec<(zlo.client.mission.AttentionKind, str)> = []
     if s.map is .Some(m) { for a in m.attention { if a.seen_at is .None && !s.seen.contains(a.source_ref) && a.kind is .Known(k) { new.push((k, a.source_ref.clone())) } } }
     for (kind, item) in move new { let _ = s.seen.insert(item.clone()); s.ask(.Seen { kind, item }) }

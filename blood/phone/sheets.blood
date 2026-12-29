@@ -5,14 +5,17 @@ namespace zlo.phone
 fn sheet(s: Phone, mut v: ui.View<Msg>) {
     let .Some(x) = s.sheet else { return }
     let p = s.l.p
-    v.col("veil", ui.Box { style: v.style(ui.Style { bg: .Some(zlo.kit.rgb(0x000000).with_alpha(if p.light { 0.32 } else { 0.6 })) }), w: .Fill, h: .Fill, justify: .End, pad: pad(6.0, s.top + 24.0, 6.0, 6.0 + s.bottom) }) { mut v =>
+    v.stack("veil", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.rect("dark", ui.Box { style: v.style(ui.Style { bg: .Some(zlo.kit.rgb(if p.light { 0x3a342b } else { 0x000000 }).with_alpha(if p.light { 0.28 } else { 0.5 })), fade_enter: true, fade_exit: true }), w: .Fill, h: .Fill })
         v.on_click(.Close)
-        let st = v.style(ui.Style { bg: .Some(p.card), border_w: 1.0, border: .Some(p.border_strong.on(p.card)), radius: 24.0, clip_children: true, overlay: true })
-        v.col("sheet", ui.Box { style: st, w: .Fill, h: .Hug, max_h: s.h - s.top - s.bottom - 30.0 }) { mut v =>
-            // A press on the sheet itself is not one on the veil under it.
-            v.on_click(.Quiet)
-            v.row("grip", ui.Box { w: .Fill, h: fixed(18.0), align: .Center, justify: .Center }) { mut v => v.rect("g", ui.Box { style: v.style(ui.Style { bg: .Some(p.border_strong.on(p.card)), radius: 2.0 }), w: fixed(36.0), h: fixed(4.0) }) }
-            v.scroll("body", ui.Box { w: .Fill, h: .Hug, pad: pad(0.0, 2.0, 0.0, 14.0) }) { mut v => inner(s, mut v, x) }
+        v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: pad(8.0, s.top + 24.0, 8.0, 8.0 + s.bottom) }) { mut v =>
+            let st = v.style(ui.Style { bg: .Some(s.plate(0.55)), border_w: 1.0, border: .Some(s.rim(1.3)), radius: 30.0, clip_children: true, overlay: true, enter_dy: 60.0, fade_enter: true, exit_dy: 60.0, fade_exit: true })
+            v.col("sheet", ui.Box { style: st, w: .Fill, h: .Hug, max_h: s.h - s.top - s.bottom - 34.0 }) { mut v =>
+                // A press on the sheet itself is not one on the veil under it.
+                v.on_click(.Quiet)
+                v.row("grip", ui.Box { w: .Fill, h: fixed(20.0), align: .Center, justify: .Center }) { mut v => v.rect("g", ui.Box { style: v.style(ui.Style { bg: .Some(p.text.with_alpha(0.22)), radius: 2.0 }), w: fixed(38.0), h: fixed(4.0) }) }
+                v.scroll("body", ui.Box { w: .Fill, h: .Hug, pad: pad(0.0, 2.0, 0.0, 14.0) }) { mut v => inner(s, mut v, x) }
+            }
         }
     }
 }
@@ -20,7 +23,7 @@ fn sheet(s: Phone, mut v: ui.View<Msg>) {
 fn heading(s: Phone, mut v: ui.View<Msg>, t: str, under: str = "") {
     let p = s.l.p
     v.col("title", ui.Box { w: .Fill, h: .Hug, gap: 2.0, pad: pad(GUTTER, 4.0, GUTTER, 10.0) }) { mut v =>
-        zlo.kit.para(mut v, s.l, "t", t, set(18.0, 25.0, p.text, zlo.kit.SANS_SEMIBOLD))
+        zlo.kit.para(mut v, s.l, "t", t, set(20.0, 27.0, p.text, zlo.kit.SANS_LEAD))
         v.describe_heading()
         if !under.is_empty() { zlo.kit.para(mut v, s.l, "u", under, set(14.0, 20.0, p.muted)) }
     }
@@ -36,11 +39,6 @@ fn note(s: Phone, mut v: ui.View<Msg>, key: str, words: str) { v.row(key, ui.Box
 fn inner(s: Phone, mut v: ui.View<Msg>, x: Sheet) {
     let p = s.l.p
     match x {
-        .Hosts => {
-            heading(s, mut v, "Computers")
-            for i in 0..s.known.hosts.len() { let h = s.known.hosts[i]; line(s, mut v, "h$i", zlo.kit.glyphs.LAPTOP, h.label, p.text, .Use { env: h.id.clone() }, h.route, if h.active { zlo.kit.glyphs.CHECK } else { "" }) }
-            line(s, mut v, "pair", zlo.kit.glyphs.PLUS, "Pair a computer", p.text, .Go { place: .Pairing })
-        }
         .Host { env } => {
             let label = ""
             let active = false
@@ -50,19 +48,18 @@ fn inner(s: Phone, mut v: ui.View<Msg>, x: Sheet) {
             else { line(s, mut v, "use", zlo.kit.glyphs.CHECK, "Use this computer", p.text, .Use { env: env.clone() }) }
             line(s, mut v, "gone", zlo.kit.glyphs.TRASH_2, "Forget this computer", p.danger, .Show { sheet: .Sure { title: "Forget $label?", words: "This phone can no longer reach it until you pair again. Nothing on the computer changes.", yes: "Forget", say: .Forget { env: env.clone() } } })
         }
-        .Filter => {
-            heading(s, mut v, "Show")
-            line(s, mut v, "all", zlo.kit.glyphs.FOLDER, "All profiles", p.text, .Filter { profile: .None }, "", if s.kept.filter.is_empty() { zlo.kit.glyphs.CHECK } else { "" })
-            for i in 0..s.profiles.len() { let f = s.profiles[i]; whose(s, mut v, i, f, s.kept.filter == f.profile_id, .Filter { profile: .Some(f.profile_id.clone()) }) }
-        }
         .Actions { thread } => actions(s, mut v, thread)
-        .Begin => begin_sheet(s, mut v)
-        .BeginProfiles => {
-            heading(s, mut v, "Which profile?")
-            if s.profiles.len() > 8 { v.row("find", ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, 0.0, GUTTER, 6.0) }) { mut v => input(s, mut v, "who", "Search profiles") } }
-            let q = s.typed("who").lower()
-            for i in 0..s.profiles.len() { let f = s.profiles[i]; if q.is_empty() || f.display_name.lower().contains(q) { whose(s, mut v, i, f, s.begin.profile == f.profile_id, .Whom { profile: f.profile_id.clone() }) } }
+        .Later { thread } => {
+            let name = if s.row_of(thread) is .Some(i) { title_of(s.rows[i]) } else { "" }
+            heading(s, mut v, "Later", name)
+            line(s, mut v, "h", zlo.kit.glyphs.ALARM_CLOCK, "In an hour", p.text, .Snooze { thread: thread.clone(), until: s.now + 3_600_000 }, s.when_words(s.now + 3_600_000))
+            line(s, mut v, "l", zlo.kit.glyphs.ALARM_CLOCK, "In four hours", p.text, .Snooze { thread: thread.clone(), until: s.now + 4 * 3_600_000 }, s.when_words(s.now + 4 * 3_600_000))
+            line(s, mut v, "t", zlo.kit.glyphs.ALARM_CLOCK, "Tomorrow morning", p.text, .Snooze { thread: thread.clone(), until: s.morning(1) }, s.when_words(s.morning(1)))
+            // 1970 began on a Thursday, so day 4 was a Monday.
+            let monday = s.morning(7 - ((s.day(s.now) + 3) % 7))
+            line(s, mut v, "w", zlo.kit.glyphs.ALARM_CLOCK, "Next week", p.text, .Snooze { thread: thread.clone(), until: monday }, s.when_words(monday))
         }
+        .Begin => begin_sheet(s, mut v)
         .Models { .. } => models(s, mut v)
         .Inspect { thread } => if s.find(thread) is .Some(i) { inspect(s, mut v, s.talks[i]) }
         .GitFile { thread, path } => {
@@ -102,16 +99,6 @@ fn inner(s: Phone, mut v: ui.View<Msg>, x: Sheet) {
     }
 }
 
-fn whose(s: Phone, mut v: ui.View<Msg>, i: u64, f: zlo.client.inbox.InboxProfile, on: bool, move msg: Msg) {
-    let p = s.l.p
-    v.row_at("who", i, ui.Box { style: v.style(press(s, 0.0)), w: .Fill, h: .Hug, min_h: 52.0, gap: 14.0, align: .Center, pad: ui.Insets.xy(GUTTER, 6.0) }) { mut v =>
-        v.on_click(move msg)
-        face(s, mut v, "f", f.profile_id, f.display_name, 30.0)
-        zlo.kit.line_fill(mut v, s.l, "t", f.display_name, set(16.0, 22.0, p.text))
-        if on { zlo.kit.icon(mut v, "c", zlo.kit.glyphs.CHECK, 17.0, p.muted) }
-    }
-}
-
 /// Nine in the morning of the day `ahead` days from now, where the person is.
 fn Phone.morning(s: Phone, ahead: i64) -> i64 { (s.day(s.now) + ahead) * 86_400_000 - s.zone * 60_000 + 9 * 3_600_000 }
 
@@ -127,55 +114,73 @@ fn actions(s: Phone, mut v: ui.View<Msg>, thread: str) {
             line(s, mut v, "settle", zlo.kit.glyphs.CHECK, "Settle", p.text, .Settle { thread: thread.clone(), on: true })
             line(s, mut v, "pin", if state is .Pinned { zlo.kit.glyphs.PIN_OFF } else { zlo.kit.glyphs.PIN }, if state is .Pinned { "Unpin" } else { "Pin" }, p.text, .Pin { thread: thread.clone(), on: !(state is .Pinned) })
             if state is .Snoozed { line(s, mut v, "wake", zlo.kit.glyphs.ALARM_CLOCK, "Wake now", p.text, .Wake { thread: thread.clone() }) }
-            else {
-                v.row("snooze", ui.Box { w: .Fill, h: .Hug, min_h: 52.0, gap: 8.0, align: .Center, pad: ui.Insets.xy(GUTTER, 6.0) }) { mut v =>
-                    zlo.kit.icon(mut v, "i", zlo.kit.glyphs.ALARM_CLOCK, 19.0, p.muted)
-                    v.spacer("g", fixed(4.0), fixed(0.0))
-                    chip(s, mut v, "h", "1 h", false, .Snooze { thread: thread.clone(), until: s.now + 3_600_000 })
-                    chip(s, mut v, "l", "4 h", false, .Snooze { thread: thread.clone(), until: s.now + 4 * 3_600_000 })
-                    chip(s, mut v, "t", "Tomorrow", false, .Snooze { thread: thread.clone(), until: s.morning(1) })
-                    // 1970 began on a Thursday, so day 4 was a Monday.
-                    chip(s, mut v, "w", "Monday", false, .Snooze { thread: thread.clone(), until: s.morning(7 - ((s.day(s.now) + 3) % 7)) })
-                }
-            }
+            else { line(s, mut v, "later", zlo.kit.glyphs.ALARM_CLOCK, "Later", p.text, .Show { sheet: .Later { thread: thread.clone() } }) }
             if r is .Some(i) && status_of(s.rows[i]) is .Some(.Done) | .Some(.Woke) { line(s, mut v, "read", zlo.kit.glyphs.CIRCLE_CHECK, "Mark as read", p.text, .MarkRead { thread: thread.clone() }) }
         }
     }
     let open = if s.talk() is .Some(i) { s.talks[i].thread == thread } else { false }
     if open {
-        zlo.kit.hairline(mut v, "r1", p.border.on(p.card))
+        zlo.kit.hairline(mut v, "r1", s.rim())
         line(s, mut v, "fork", zlo.kit.glyphs.GIT_FORK, "Fork the conversation", p.text, .Fork { summary: false }, "A copy that goes its own way")
         line(s, mut v, "short", zlo.kit.glyphs.GIT_FORK, "Fork with a summary", p.text, .Fork { summary: true }, "It starts from what matters so far")
         line(s, mut v, "off", zlo.kit.glyphs.LAPTOP, "Continue on another computer", p.text, .Show { sheet: .Offload { thread: thread.clone() } })
     }
     if s.known.hosts.len() > 1 { line(s, mut v, "move", zlo.kit.glyphs.ARROW_LEFT_RIGHT, "Move to another computer", p.text, .Show { sheet: .MoveTo { thread: thread.clone() } }) }
-    zlo.kit.hairline(mut v, "r2", p.border.on(p.card))
+    zlo.kit.hairline(mut v, "r2", s.rim())
     line(s, mut v, "delete", zlo.kit.glyphs.TRASH_2, "Delete", p.danger, .Show { sheet: .Sure { title: "Delete “$name”?", words: "The conversation goes away on every device. This can't be undone.", yes: "Delete", say: .Delete { thread: thread.clone() } } })
 }
 
+/// Words for Nova or for a profile: whom they go to is a face, and a light flies there with them.
 fn begin_sheet(s: Phone, mut v: ui.View<Msg>) {
     let p = s.l.p
     let b = s.begin
-    v.col("begin", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: pad(GUTTER, 2.0, GUTTER, 0.0) }) { mut v =>
-        let name = if b.profile.is_empty() { "Pick a profile" } else { s.name_of(b.profile) }
-        v.row("whom", ui.Box { style: v.style(press(s, 10.0)), w: .Hug, h: fixed(48.0), gap: 10.0, align: .Center }) { mut v =>
-            v.on_click(.Show { sheet: .BeginProfiles })
-            face(s, mut v, "f", b.profile, name, 30.0)
-            zlo.kit.line(mut v, s.l, "t", name, set(16.0, 22.0, p.text, zlo.kit.SANS_SEMIBOLD))
-            zlo.kit.icon(mut v, "m", zlo.kit.glyphs.CHEVRON_DOWN, 15.0, p.muted)
-        }
-        input(s, mut v, "start", "What should it do?")
-        if b.goal { input(s, mut v, "goal", "What does done look like?") }
+    let nova = b.profile == NOVA
+    v.col("begin", ui.Box { w: .Fill, h: .Hug, gap: 10.0, pad: pad(16.0, 0.0, 16.0, 0.0) }) { mut v =>
+        whom(s, mut v)
+        input(s, mut v, "start", if nova { "What should Nova do?" } else { "What should it do?" })
+        if b.goal && !nova { input(s, mut v, "goal", "What does done look like?") }
         files(s, mut v, b.files)
-        v.row("how", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
-            if b.route is .Some((provider, model, effort)) { model_pill(s, mut v, "", provider, model, text(effort)) } else { chip(s, mut v, "model", "Model", false, .Show { sheet: .Models { thread: "" } }, "", true) }
-            chip(s, mut v, "goal", "Goal", b.goal, .Goal, zlo.kit.glyphs.TARGET)
-            chip(s, mut v, "tree", "Worktree", b.worktree, .Worktree, zlo.kit.glyphs.GIT_BRANCH)
-        }
         if !b.why.is_empty() { zlo.kit.para(mut v, s.l, "why", b.why, set(14.0, 20.0, p.danger)) }
+        if !nova {
+            v.row("how", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
+                if b.route is .Some((provider, model, effort)) { model_pill(s, mut v, "", provider, model, text(effort)) } else { chip(s, mut v, "model", "Model", false, .Show { sheet: .Models { thread: "" } }, "", true) }
+                chip(s, mut v, "goal", "Goal", b.goal, .Goal, zlo.kit.glyphs.TARGET)
+                chip(s, mut v, "tree", "Worktree", b.worktree, .Worktree, zlo.kit.glyphs.GIT_BRANCH)
+            }
+        }
         v.row("go", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-            tool(s, mut v, "add", "Attach a file", zlo.kit.glyphs.PAPERCLIP, p.muted, .Attach, 19.0)
-            push(s, mut v, "start", if b.sending { "Starting…" } else { "Start" }, .Strong, true, .Start, "", b.sending || (s.typed("start").is_empty() && b.files.is_empty()))
+            if !nova { tool(s, mut v, "add", "Attach a file", zlo.kit.glyphs.PAPERCLIP, p.muted, .Attach, 19.0) }
+            push(s, mut v, "start", if b.sending { "Starting…" } else if nova { "Ask Nova" } else { "Give it to ${s.name_of(b.profile)}" }, .Strong, true, .Start, "", b.sending || (s.typed("start").is_empty() && (nova || b.files.is_empty())))
+        }
+    }
+}
+
+/// The faces it can go to. The one picked stands first; the last place opens all of them.
+fn whom(s: Phone, mut v: ui.View<Msg>) {
+    let all: Vec<str> = [s.begin.profile.clone()]
+    if s.begin.profile != NOVA { all.push(NOVA.clone()) }
+    if s.kept.profile != "" && !all.contains(s.kept.profile) && s.profiles.any({ f => f.profile_id == s.kept.profile }) { all.push(s.kept.profile.clone()) }
+    for f in s.profiles { if !all.contains(f.profile_id) { all.push(f.profile_id.clone()) } }
+    let across = std.num.max<u64>(((s.w - 48.0) / 68.0).to_u64(), 4)
+    let n = if s.begin.all || all.len() <= across { all.len() } else { across - 1 }
+    let places = if n < all.len() { n + 1 } else { n }
+    v.col("whom", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        for r in 0..(places + across - 1) / across {
+            v.row_at("r", r, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                for i in r * across..(r + 1) * across {
+                    if i >= places { v.spacer("s$i", .Fill, fixed(1.0)); continue }
+                    let more = i >= n
+                    let on = i == 0
+                    v.col_at("w", i, ui.Box { style: v.style(ui.Style { press_scale: 0.93, ..press(s, 16.0) }), w: .Fill, h: .Hug, gap: 5.0, align: .Center, pad: ui.Insets.xy(2.0, 7.0) }) { mut v =>
+                        v.on_click(.Whom { profile: if more { "" } else { all[i].clone() } })
+                        v.stack("f", ui.Box.fixed(46.0, 46.0)) { mut v =>
+                            v.rect("ring", ui.Box { style: v.style(ui.Style { border_w: 2.0, border: .Some(if on { s.l.p.text } else { ui.Color.clear() }), corners: .Circle, bg: .Some(if more { s.l.p.text.with_alpha(0.09) } else { ui.Color.clear() }) }), w: .Fill, h: .Fill })
+                            v.row("in", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => if more { zlo.kit.icon(mut v, "i", zlo.kit.glyphs.ELLIPSIS, 18.0, s.l.p.muted) } else { face(s, mut v, "p", all[i], s.name_of(all[i]), 36.0) } }
+                        }
+                        zlo.kit.line(mut v, s.l, "n", if more { "All" } else { s.name_of(all[i]) }, set(12.0, 16.0, if on { s.l.p.text } else { s.l.p.muted }, zlo.kit.SANS_MEDIUM))
+                    }
+                }
+            }
         }
     }
 }
@@ -227,7 +232,7 @@ fn inspect(s: Phone, mut v: ui.View<Msg>, c: Talk) {
         under_tab(s, mut v, 1, "Queue", queued, s.part is .Queue, .Part { to: .Queue })
         under_tab(s, mut v, 2, "Git", if c.git is .Some(g) { g.changes.len() } else { 0 }, s.part is .Git, .Part { to: .Git })
     }
-    zlo.kit.hairline(mut v, "rule", p.border.on(p.card))
+    zlo.kit.hairline(mut v, "rule", s.rim())
     match s.part {
         .Tasks => {
             if c.lineage is .Some(l) {
@@ -240,7 +245,7 @@ fn inspect(s: Phone, mut v: ui.View<Msg>, c: Talk) {
         }
         .Queue => {
             if c.around.queue is .Some(q) {
-                if q.held { v.row("held", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: pad(GUTTER, 8.0, 10.0, 0.0) }) { mut v => zlo.kit.line_fill(mut v, s.l, "t", "The queue is on hold.", set(14.0, 20.0, p.warning)); push(s, mut v, "go", "Let it go on", .Quiet, false, .Hold { on: false }) } }
+                if q.held { v.row("held", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, pad: pad(GUTTER, 8.0, 10.0, 0.0) }) { mut v => zlo.kit.line_fill(mut v, s.l, "t", "The queue is on hold.", set(14.0, 20.0, s.mark_ink(.Hangs))); push(s, mut v, "go", "Let it go on", .Quiet, false, .Hold { on: false }) } }
                 for i in 0..q.items.len() {
                     let m = q.items[i]
                     v.col_at("q", i, ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, 10.0, 6.0, 0.0) }) { mut v =>
@@ -277,7 +282,7 @@ fn task(s: Phone, mut v: ui.View<Msg>, i: u64, t: zlo.client.orchestration.TaskV
     v.row_at("task", i, ui.Box { style: v.style(press(s, 0.0)), w: .Fill, h: .Hug, min_h: 54.0, gap: 12.0, align: .Center, pad: pad(GUTTER, 7.0, 6.0, 7.0) }) { mut v =>
         if t.child_thread_id is .Some(id) { v.on_click(.Open { thread: id.clone() }) }
         let known = t.status.known()
-        if t.is_live() { dots(s, mut v, "m", 16.0, p.warning) } else { zlo.kit.icon(mut v, "m", if known is .Some(.Completed) { zlo.kit.glyphs.CIRCLE_CHECK } else { zlo.kit.glyphs.CIRCLE_X }, 17.0, if known is .Some(.Completed) { p.success } else if known is .Some(.Failed) { p.danger } else { p.faint }) }
+        mark(s, mut v, if t.is_live() { .Working } else if known is .Some(.Failed) { .Stopped } else { .Read }, 20.0)
         v.col("w", ui.Box { w: .Fill, h: .Hug }) { mut v =>
             zlo.kit.line_fill(mut v, s.l, "t", if t.title.is_empty() { "Task" } else { t.title }, set(15.0, 21.0, p.text, zlo.kit.SANS_MEDIUM))
             let end = t.finished_at ?? s.now
@@ -312,7 +317,7 @@ fn git(s: Phone, mut v: ui.View<Msg>, c: Talk) {
             v.on_click(.Show { sheet: .GitFile { thread: c.thread.clone(), path: f.path.clone() } })
             let new = f.index == "?" || f.index == "A"
             let gone = f.index == "D" || f.worktree == "D"
-            zlo.kit.line(mut v, s.l, "k", if new { "+" } else if gone { "−" } else { "±" }, set(14.0, 20.0, if new { p.success } else if gone { p.danger } else { p.warning }, zlo.kit.MONO))
+            zlo.kit.line(mut v, s.l, "k", if new { "+" } else if gone { "−" } else { "±" }, set(14.0, 20.0, if new { s.plus() } else if gone { s.minus() } else { p.muted }, zlo.kit.MONO))
             zlo.kit.line_fill(mut v, s.l, "p", f.path, set(13.0, 19.0, p.text, zlo.kit.MONO))
             if staged { zlo.kit.line(mut v, s.l, "s", "staged", set(12.0, 17.0, p.muted)) }
         }

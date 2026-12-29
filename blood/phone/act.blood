@@ -26,6 +26,7 @@ pub fn Phone.open(mut s: Phone, thread: str) {
 
 /// The page on top is a conversation, by a press or because what lay over it went.
 fn Phone.to_front(mut s: Phone) {
+    s.pane.held = false
     let .Some(i) = s.talk() else { s.order(FOLLOW); return }
     let thread = s.talks[i].thread.clone()
     s.write("entry", s.kept.drafts.get_cloned_str(thread) ?? "")
@@ -51,29 +52,33 @@ pub fn Phone.keep_draft(mut s: Phone) {
 }
 
 /// Whether Back closes something here rather than the app.
-pub fn Phone.inside(s: Phone) -> bool { s.sheet is .Some(_) || !s.places.is_empty() || !(s.tab is .Inbox) || !(s.shelf is .Inbox) }
+pub fn Phone.inside(s: Phone) -> bool { s.sheet is .Some(_) || !s.places.is_empty() || s.walking() || !(s.shelf is .Inbox) || s.pane.rest is .Full && s.link is .Live }
 
 pub fn Phone.back(mut s: Phone) {
     if s.sheet is .Some(x) {
-        s.sheet = match x { .BeginProfiles => .Some(.Begin), .GitFile { thread, .. } | .Offload { thread } | .Edit { thread, .. } => .Some(.Inspect { thread: thread.clone() }), .Models { thread } => if thread.is_empty() { .Some(.Begin) } else { .None }, _ => .None }
+        s.sheet = match x { .GitFile { thread, .. } | .Offload { thread } | .Edit { thread, .. } => .Some(.Inspect { thread: thread.clone() }), .Models { thread } => if thread.is_empty() { .Some(.Begin) } else { .None }, _ => .None }
         return
     }
     if !s.places.is_empty() {
         s.keep_draft()
         let gone = s.places[s.places.len() - 1].clone()
         s.places.truncate(s.places.len() - 1)
+        s.pane.held = false
+        if s.places.is_empty() { s.pane.rest = s.kept.rest }
         if gone is .Talk { no } { s.talks.retain { c => c.no != no }; s.cue = .None; s.to_front(); s.read_home() }
         s.refresh()
         return
     }
-    if !(s.tab is .Inbox) { s.tab = .Inbox } else { s.shelf = .Inbox }
-    s.refresh()
+    if s.walking() { s.walks(.End); return }
+    if !(s.shelf is .Inbox) { s.shelf = .Inbox; s.refresh(); return }
+    s.home.feed.to_start()
+    s.settle_pane(.Mid)
 }
 
 fn Phone.show(mut s: Phone, move x: Sheet) {
     s.order(HIDE_KEYS)
     match x {
-        .Begin => { if s.begin.profile.is_empty() { s.begin.profile = s.first_profile() }; if s.catalog.is_empty() { s.ask(.Providers) }; s.focus = "start" }
+        .Begin => { if s.begin.profile.is_empty() { s.begin.profile = NOVA }; s.begin.all = false; if s.catalog.is_empty() { s.ask(.Providers) }; s.focus = "start" }
         .Models { thread } => {
             if s.catalog.is_empty() { s.ask(.Providers) }
             s.write("model", "")
@@ -82,17 +87,10 @@ fn Phone.show(mut s: Phone, move x: Sheet) {
             else if s.find(thread) is .Some(i) { if s.talks[i].around.route is .Some(r) { s.pick = Pick { provider: text(r.provider), model: text(r.model), effort: text(r.effort) } } }
         }
         .Inspect { thread } => { if !(s.sheet is .Some(.GitFile { .. })) { s.ask(.Lineage { thread: thread.clone() }); s.ask(.Links); if s.part is .Git { s.ask(.Git { thread: thread.clone() }) } } }
-        .Actions { .. } => s.order(BUZZ)
+        .Actions { .. } => s.order(BUZZ, "tick")
         _ => {}
     }
     s.sheet = .Some(move x)
-}
-
-fn Phone.first_profile(s: Phone) -> str {
-    if !s.kept.filter.is_empty() { return s.kept.filter.clone() }
-    for p in s.profiles { if p.profile_id == s.kept.profile { return p.profile_id.clone() } }
-    for p in s.profiles { if p.profile_id != zlo.client.profile.NOVA_PROFILE_ID { return p.profile_id.clone() } }
-    ""
 }
 
 fn as_sent(files: Vec<File>) -> Vec<zlo.client.threads.InboundAttachment> {
@@ -144,10 +142,11 @@ fn Phone.start(mut s: Phone) {
     let words = s.typed("start")
     if s.begin.sending || (words.is_empty() && s.begin.files.is_empty()) { return }
     if s.begin.profile.is_empty() || !(s.link is .Live) || s.channel.is_empty() { s.begin.why = "Your computer isn't connected."; return }
-    if s.begin.profile == zlo.client.profile.NOVA_PROFILE_ID && s.map is .Some(m) && m.nova_thread_id is .Some(n) {
+    if s.begin.profile == NOVA {
         // Nova is one conversation, and it goes on.
+        let known: Option<str> = if s.map is .Some(m) { m.nova_thread_id.clone() } else { .None }
+        let .Some(thread) = known else { s.begin.why = "Nova has not been woken yet. Say the first words to it on the computer."; return }
         let id = s.action()
-        let thread = n.clone()
         s.ask(.Say { thread: thread.clone(), channel: s.channel.clone(), id, words })
         s.begin = Begin {}
         s.write("start", "")
@@ -208,6 +207,9 @@ fn Phone.decide(mut s: Phone, item: str, choice: str, words: str) {
     let _ = s.hidden.insert(item.clone())
     s.write("other", "")
     s.order(BUZZ)
+    s.order(HIDE_KEYS)
+    // Its walk goes on by itself, and a light carries the answer to the planet.
+    s.answered(a.profile_id)
     s.refresh()
 }
 
@@ -241,13 +243,31 @@ pub fn Talk.waits_on(c: Talk) -> Option<u64> {
 fn thread_at(l: List, i: u64) -> str { if i < l.items.len() && l.items[i] is .Card { card, .. } { card.thread.clone() } else { "" } }
 
 /// The first press of a list's row, when a finger rested on it.
-pub fn Phone.held(mut s: Phone, item: u64) {
+pub fn Phone.held(mut s: Phone, item: u64) -> bool {
     let thread = ""
-    if s.sheet is .Some(_) { return }
-    if s.places.is_empty() { if s.tab is .Inbox { thread = thread_at(s.home, item) } }
+    if s.sheet is .Some(_) || s.walking() { return false }
+    if s.places.is_empty() { thread = thread_at(s.home, item) }
     else if s.places[s.places.len() - 1] is .Profile { .. } { thread = thread_at(s.profile, item) }
     else if s.places[s.places.len() - 1] is .Search { thread = thread_at(s.found, item) }
-    if !thread.is_empty() && s.row_of(thread) is .Some(_) { s.show(.Actions { thread }) }
+    if thread.is_empty() || s.row_of(thread) is .None { return false }
+    s.show(.Actions { thread })
+    true
+}
+
+/// A finger rested on the garden: a planet is given something to do, a moon shows what can be done with it.
+pub fn Phone.rested(mut s: Phone, x: f32, y: f32) -> bool {
+    if s.sheet is .Some(_) || s.walking() || !s.fresh { return false }
+    match s.touches(x, y) {
+        .Lantern => s.on(.BeginFor { profile: NOVA, words: "" })
+        .Body { id } => match id {
+            .Profile(p) => s.on(.BeginFor { profile: p, words: "" })
+            .Project(p) => { let lead = if s.garden.store.project(p) is .Some(x) { x.lead_thread_id.clone() } else { return false }; if s.row_of(lead) is .None { return false }; s.show(.Actions { thread: lead }) }
+            _ => return false
+        }
+        .Sand => return false
+    }
+    s.order(BUZZ)
+    true
 }
 
 fn Phone.git(mut s: Phone, action: zlo.client.thread_repo.ThreadGitAction) {
@@ -258,13 +278,10 @@ fn Phone.git(mut s: Phone, action: zlo.client.thread_repo.ThreadGitAction) {
 
 pub fn Phone.on(mut s: Phone, move msg: Msg) {
     match move msg {
-        .Tab { to } => {
-            if s.tab == to { match to { .Inbox => s.home.feed.to_start(), .Profiles => s.faces.feed.to_start(), .Computers => s.hosts.feed.to_start() } }
-            s.tab = to
-            s.refresh()
-            if to is .Inbox { s.saw_now() }
-            s.read_loads()
-        }
+        .Home => { s.keep_draft(); s.places.clear(); s.talks.clear(); s.sheet = .None; s.walk = Walk {}; s.cue = .None; s.pane.rest = s.kept.rest; s.to_front(); s.saw_now(); s.refresh() }
+        .Tap => { s.tapped(s.down[0], s.down[1]) }
+        .Rest { to } => s.settle_pane(to)
+        .Walk(what) => s.walks(what)
         .Shelf { to } => { s.shelf = to; s.home.feed.to_start(); if to is .Settled && s.map is .Some(_) && s.ledger.len() == 0 { s.ask(.Ledger { profile: .None, query: .None, cursor: .None }) }; s.refresh(); s.home.feed.to_start() }
         .Back => s.back()
         .Close => { s.sheet = .None; s.order(HIDE_KEYS) }
@@ -272,20 +289,22 @@ pub fn Phone.on(mut s: Phone, move msg: Msg) {
         .Go { place } => {
             s.sheet = .None
             match place {
-                .Profile { .. } => { s.seg = .Active; s.profile.feed.to_start(); s.write("rule", "") }
+                .Profile { .. } => { s.seg = .Active; s.profile.feed.to_start(); s.write("rule", ""); s.pane.rest = .Mid; s.walk = Walk {} }
                 .Search => { s.write("search", ""); s.search = []; s.searched = ""; s.sift = .All; s.focus = "search" }
                 .Devices => { s.device_list = []; s.code = ""; s.ask(.Devices) }
                 _ => {}
             }
             s.keep_draft()
             s.order(FOLLOW)
+            s.pane.held = false
+            s.places.retain { p => p != place }
             s.places.push(move place)
             s.refresh()
+            s.read_loads()
         }
         .Open { thread } => { s.sheet = .None; s.open(thread) }
-        .Turn { dx, dy } => s.turn(dx, dy)
+        .Turn { dx, dy } => { let _ = dx; if s.sheet is .None { let _ = s.pull_list(-dy) }; s.pane.held = false }
         .Fold { key } => if s.talk() is .Some(i) { let was = s.talks[i].open.lookup(key) ?? false; s.talks[i].open.insert(key, !was) } else { let was = s.open.lookup(key) ?? false; s.open.insert(key, !was) }
-        .Filter { profile } => { s.kept.filter = text(profile); s.keep(); s.sheet = .None; s.refresh(); s.home.feed.to_start() }
         .Seg { to } => { s.seg = to; if to is .Settled && s.places.len() > 0 && s.places[s.places.len() - 1] is .Profile { id } && s.map is .Some(_) { let p = id.clone(); s.ask(.Ledger { profile: .Some(p), query: .None, cursor: .None }) }; s.refresh() }
         .Sift { to } => { s.sift = to; s.arrange_found() }
         .Decide { item, choice } => s.decide(item, choice, "")
@@ -295,9 +314,11 @@ pub fn Phone.on(mut s: Phone, move msg: Msg) {
         .Wake { thread } => s.mark(thread, .Wake, .Some(.Inbox))
         .Settle { thread, on } => {
             s.sheet = .None
+            // Its moon is drawn into its planet.
+            s.leaving = if on { if s.garden.store.project_of(thread) is .Some(x) { .Some(x.project_id.clone()) } else { .None } } else { .None }
             if s.map is .Some(_) { s.patches.insert(thread.clone(), Patch { state: .Some(if on { .Settled } else { .Inbox }) }); s.ask(.Settle { threads: [thread.clone()], settle: on }); s.refresh() }
             else { s.mark(thread, if on { .Settle } else { .Unsettle }, .Some(if on { .Settled } else { .Inbox })) }
-            if on { s.order(BUZZ); s.tell("Settled", false, .Some(thread.clone())); if s.talk() is .Some(i) && s.talks[i].thread == thread { s.back() } }
+            if on { s.order(BUZZ, "done"); s.tell("Settled", false, .Some(thread.clone())); if s.talk() is .Some(i) && s.talks[i].thread == thread { s.back() } }
         }
         .Undo => if s.toast is .Some(t) && t.undo is .Some(id) { let thread = id.clone(); s.toast = .None; s.on(.Settle { thread, on: false }) }
         .Quiet => s.toast = .None
@@ -313,13 +334,13 @@ pub fn Phone.on(mut s: Phone, move msg: Msg) {
         .Accept => if s.cue is .Some(.Start { profile, prompt, goal, .. }) { let (a, b, c) = (profile.clone(), prompt.clone(), goal.clone()); let id = s.action(); s.ask(.Confirm { profile: a, prompt: b, goal: c, id }) }
         .Decline => { s.cue = .None; s.sheet = .None }
         .Cue => {
-            let to: (Option<Place>, Option<str>, Option<Tab>) = if s.cue is .Some(.Go { place, thread, tab, .. }) { (place.clone(), thread.clone(), tab) } else { (.None, .None, .None) }
+            let to: (Option<Place>, Option<str>) = if s.cue is .Some(.Go { place, thread, .. }) { (place.clone(), thread.clone()) } else { (.None, .None) }
             s.cue = .None
-            let (place, thread, tab) = move to
-            if thread is .Some(t) { s.open(t) } else if place is .Some(p) { s.on(.Go { place: p.clone() }) } else if tab is .Some(t) { s.places.clear(); s.talks.clear(); s.order(FOLLOW); s.tab = t; s.refresh() }
+            let (place, thread) = move to
+            if thread is .Some(t) { s.open(t) } else if place is .Some(p) { s.on(.Go { place: p.clone() }) } else { s.on(.Home) }
         }
         .BeginFor { profile, words } => { s.begin.profile = profile; if !words.is_empty() { s.write("start", words) }; s.show(.Begin) }
-        .Whom { profile } => { s.begin.profile = profile; s.sheet = .Some(.Begin) }
+        .Whom { profile } => { if profile.is_empty() { s.begin.all = !s.begin.all } else { s.begin.profile = profile; s.begin.all = false }; s.order(BUZZ, "tick") }
         .Goal => { s.begin.goal = !s.begin.goal; if s.begin.goal { s.focus = "goal" } }
         .Worktree => s.begin.worktree = !s.begin.worktree
         .Start => s.start()
@@ -435,7 +456,7 @@ pub fn Phone.on(mut s: Phone, move msg: Msg) {
         .Pair => { let at = s.typed("address"); if at.is_empty() || s.pairing { return }; s.pairing = true; s.why = ""; s.order(HIDE_KEYS); s.order(PAIR, at, s.typed("code")) }
         .Scan => s.order(SCAN)
         .Again => { s.link = .Joining; s.order(AGAIN) }
-        .Use { env } => { s.sheet = .None; s.tab = .Inbox; s.order(HOSTS, "use", env) }
+        .Use { env } => { s.sheet = .None; s.on(.Home); s.order(HOSTS, "use", env) }
         .NewCode => if s.busy.insert("code") { s.ask(.Code) }
         .Alert { what, on } => s.order(HOSTS, "alert $what", if on { "1" } else { "0" })
         .Blocked => s.order(HOSTS, "settings")
@@ -482,31 +503,12 @@ fn Phone.surely(mut s: Phone, move what: Sure) {
     }
 }
 
-/// A finger or its fling moved a page.
-fn Phone.turn(mut s: Phone, dx: f32, dy: f32) {
-    if s.sheet is .Some(_) { return }
-    if s.talk() is .Some(i) {
-        s.talks[i].feed.scroll(dy)
-        // What came before is there by the time it is reached.
-        if s.talks[i].feed.top().0 < 6 && s.talks[i].loaded && s.talks[i].fresh { s.earlier(i) }
-        return
-    }
-    if s.places.is_empty() { match s.tab { .Inbox => s.home.feed.scroll(dy), .Profiles => s.faces.feed.scroll(dy), .Computers => s.hosts.feed.scroll(dy) }; return }
-    match s.places[s.places.len() - 1] {
-        .Profile { .. } => s.profile.feed.scroll(dy)
-        .Search => s.found.feed.scroll(dy)
-        .Devices => s.devices.feed.scroll(dy)
-        .Diff { .. } => s.diff.feed.scroll(dy)
-        _ => {}
-    }
-    let _ = dx
-}
-
 /// The keyboard came up: the part of a list that is typed into moves over it.
 pub fn Phone.make_room(mut s: Phone) {
     if s.sheet is .Some(_) { return }
-    if s.places.is_empty() { if s.tab is .Computers { s.hosts.feed.to_end() } else if s.tab is .Inbox && !first_open(s).is_empty() { let k = "ask:${first_open(s)}"; s.home.feed.reveal(k) } }
+    if s.places.is_empty() { if !first_open(s).is_empty() { let k = "ask:${first_open(s)}"; s.home.feed.reveal(k) } }
     else if s.places[s.places.len() - 1] is .Profile { .. } { s.profile.feed.reveal("rule") }
+    else if s.places[s.places.len() - 1] is .Computers { s.hosts.feed.to_end() }
 }
 
 /// Something was typed into `field`.
@@ -525,17 +527,24 @@ pub fn Phone.entered(mut s: Phone, field: str) {
     }
 }
 
-/// How often the page has to be drawn anew by itself, in milliseconds: where work is seen, its marks step and
-/// its time runs, eight times a second and not at the screen's own rate; else only the ages change.
+/// How often the page has to be drawn anew by itself, in milliseconds: where work is seen its time runs, a second at
+/// a time; else only the ages change. What moves in the garden asks for its own frames.
 pub fn Phone.paced(mut s: Phone) {
-    let live = if s.sheet is .Some(_) { false } else if s.talk() is .Some(i) { s.talks[i].t.is_running() } else if s.places.is_empty() && s.tab is .Inbox { s.shows_work() } else { false }
-    let want: u64 = if live && !s.l.reduced { 125 } else if live { 1000 } else if s.tab is .Computers && s.places.is_empty() { 5_000 } else { 30_000 }
+    let live = if s.sheet is .Some(_) { false } else if s.talk() is .Some(i) { s.talks[i].t.is_running() } else if s.places.is_empty() { s.shows_work() } else { false }
+    let hosts = if s.places.is_empty() { false } else { s.places[s.places.len() - 1] is .Computers }
+    let want: u64 = if live { 1000 } else if hosts { 5_000 } else { 30_000 }
     if want != s.pace { s.pace = want; s.order(BEAT, "", "", want) }
+    // Every frame of the screen only while the camera or the sheet is on its way; and how the phone leans is asked
+    // for as long as somebody holds it.
+    let swift = s.garden.rig.flying() || s.pane.y.x != s.pane.y.to
+    if swift != s.swift { s.swift = swift; s.order(RATE, "", "", if swift { 1 } else { 0 }) }
+    let leans = !s.l.reduced && s.garden.stepped_ns < s.garden.touched_ns + WATCHED_NS && s.garden.touched_ns > 0
+    if leans != s.garden.leans { s.garden.leans = leans; s.order(TILT, "", "", if leans { 1 } else { 0 }) }
 }
 
 /// Work stands in the part of the inbox that is on the screen.
 fn Phone.shows_work(s: Phone) -> bool {
     let at = s.home.feed.shown()
-    for i in at.first..at.end { if i < s.home.items.len() && s.home.items[i] is .Card { card, .. } && card.mark is .Working { return true } }
+    for i in at.first..at.end { if i < s.home.items.len() && s.home.items[i] is .Card { card, .. } && card.runs { return true } }
     false
 }

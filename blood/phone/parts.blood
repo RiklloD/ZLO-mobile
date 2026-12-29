@@ -1,4 +1,4 @@
-/// What the pages are made of: buttons, marks, chips, fields. One plane with hairlines, as `DESIGN.md` says.
+/// What the pages are made of: buttons, chips, fields. All of it lies on glass, so what is filled is a wash of the text's own ink.
 namespace zlo.phone
 
 pub const GUTTER: f32 = 20.0
@@ -9,14 +9,18 @@ fn fixed(pt: f32) -> ui.Sizing { .Fixed { pt } }
 
 pub fn Phone.tone(s: Phone, t: Tone) -> ui.Color {
     let p = s.l.p
-    match t { .Plain => p.text, .Quiet => p.muted, .Asks => p.accent, .Bad => p.danger, .Good => p.success, .Busy => p.warning }
+    match t { .Plain => p.text, .Quiet => p.muted, .Asks => p.accent, .Bad => p.danger, .Good => p.text, .Busy => s.lit() }
 }
 
+/// Lines that came and lines that went: the two colours every tool has for them, and nothing else has.
+pub fn Phone.plus(s: Phone) -> ui.Color { zlo.kit.rgb(if s.l.p.light { 0x2f6f3a } else { 0x8fc48a }) }
+pub fn Phone.minus(s: Phone) -> ui.Color { zlo.kit.rgb(if s.l.p.light { 0xa8402f } else { 0xd98a78 }) }
+
 /// The surface of a sheet, and of what lies on a page.
-fn Phone.ground(s: Phone) -> ui.Color { if s.sheet is .Some(_) { s.l.p.card } else { s.l.p.bg } }
+fn Phone.ground(s: Phone) -> ui.Color { s.pane_ink() }
 
 fn press(s: Phone, radius: f32) -> ui.Style {
-    ui.Style { bg: .Some(ui.Color.clear()), pressed_bg: .Some(s.l.p.text.with_alpha(0.07)), radius, font: ui.Font.sized(0.0, zlo.kit.SANS), pad: ui.Insets.zero() }
+    ui.Style { bg: .Some(ui.Color.clear()), pressed_bg: .Some(s.l.p.text.with_alpha(0.08)), radius, font: ui.Font.sized(0.0, zlo.kit.SANS), pad: ui.Insets.zero() }
 }
 
 /// An icon to press, 48 points square whatever its size.
@@ -28,20 +32,22 @@ pub fn tool(s: Phone, mut v: ui.View<Msg>, key: str, name: str, glyph: str, ink:
     }
 }
 
-@derive(Copy, Eq) pub enum Kind { Strong, Plain, Quiet, Bad }
+@derive(Copy, Eq) pub enum Kind { Lit, Strong, Plain, Quiet, Bad }
 
 /// A button with words, as wide as they need unless it fills its room.
 pub fn push(s: Phone, mut v: ui.View<Msg>, key: str, words: str, kind: Kind, fill: bool, move msg: Msg, icon: str = "", off: bool = false) {
     let p = s.l.p
-    let ink = match kind { .Strong => p.bg, .Bad => p.danger, _ => p.text }
-    let t = set(15.0, 20.0, if off { p.faint } else { ink }, zlo.kit.SANS_MEDIUM)
-    let w = std.f32.ceil(v.measure_text(words, s.l.font(t))) + if kind is .Quiet { 20.0 } else { 34.0 } + if icon.is_empty() { 0.0 } else { 24.0 }
-    v.stack(key, ui.Box { w: if fill { .Fill } else { fixed(w) }, h: fixed(s.l.rem(46.0)) }) { mut v =>
-        let base = press(s, 12.0)
+    let ink = match kind { .Strong | .Lit => p.bg, .Bad => p.danger, _ => p.text }
+    let t = set(16.0, 22.0, if off { p.faint } else { ink }, if kind is .Quiet { zlo.kit.SANS_MEDIUM } else { zlo.kit.SANS_SEMIBOLD })
+    let w = std.f32.ceil(v.measure_text(words, s.l.font(t))) + if kind is .Quiet { 20.0 } else { 40.0 } + if icon.is_empty() { 0.0 } else { 24.0 }
+    v.stack(key, ui.Box { w: if fill { .Fill } else { fixed(w) }, h: fixed(s.l.rem(48.0)) }) { mut v =>
+        let base = ui.Style { press_scale: 0.97, ..press(s, 24.0) }
         let st = match kind {
-            .Strong => ui.Style { bg: .Some(if off { p.raised } else { p.text }), pressed_bg: .Some(zlo.kit.tint(p.text, p.bg, 0.2)), ..base }
+            .Strong => ui.Style { bg: .Some(if off { p.text.with_alpha(0.08) } else { p.text }), pressed_bg: .Some(zlo.kit.tint(p.text, p.bg, 0.2)), ..base }
+            // Lime is for what waits on the person, here as everywhere.
+            .Lit => ui.Style { bg: .Some(p.accent), pressed_bg: .Some(zlo.kit.tint(p.accent, p.bg, 0.2)), ..base }
             .Quiet => base
-            _ => ui.Style { border_w: 1.0, border: .Some(p.border_strong.on(s.ground())), ..base }
+            _ => ui.Style { bg: .Some(p.text.with_alpha(if p.light { 0.065 } else { 0.09 })), pressed_bg: .Some(p.text.with_alpha(0.18)), ..base }
         }
         if off { let _ = move msg; v.rect("hit", ui.Box { style: v.style(ui.Style { pressed_bg: .None, ..st }), w: .Fill, h: .Fill }); v.describe(ui.DISABLED, words) }
         else { v.button_box("hit", words, .Fill, .Fill, v.style(st), move msg) }
@@ -57,7 +63,7 @@ pub fn push(s: Phone, mut v: ui.View<Msg>, key: str, words: str, kind: Kind, fil
 pub fn chip(s: Phone, mut v: ui.View<Msg>, key: str, words: str, on: bool, move msg: Msg, icon: str = "", more: bool = false) {
     let p = s.l.p
     let ink = if on { p.bg } else { p.text }
-    let st = v.style(ui.Style { bg: .Some(if on { p.text } else { p.raised }), pressed_bg: .Some(zlo.kit.tint(if on { p.text } else { p.raised }, p.bg, 0.2)), radius: 18.0 })
+    let st = v.style(ui.Style { bg: .Some(if on { p.text } else { p.text.with_alpha(0.09) }), pressed_bg: .Some(p.text.with_alpha(if on { 0.8 } else { 0.18 })), radius: 18.0, press_scale: 0.96 })
     v.row(key, ui.Box { style: st, w: .Hug, h: fixed(s.l.rem(36.0)), gap: 6.0, align: .Center, pad: ui.Insets.xy(13.0, 0.0) }) { mut v =>
         v.on_click(move msg)
         if !icon.is_empty() { zlo.kit.icon(mut v, "i", icon, 15.0, ink) }
@@ -85,58 +91,8 @@ pub fn input(s: Phone, mut v: ui.View<Msg>, name: str, label: str, bare: bool = 
     let p = s.l.p
     let i = s.ix(name)
     let st = if bare { ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(2.0, 11.0) } }
-        else { ui.Style { bg: .Some(zlo.kit.tint(s.ground(), p.text, 0.03)), border_w: 1.0, border: .Some(p.border_strong.on(s.ground())), radius: 10.0, pad: ui.Insets.xy(14.0, 11.0) } }
+        else { ui.Style { bg: .Some(p.text.with_alpha(0.06)), border_w: 1.0, border: .Some(s.rim(0.8)), radius: 16.0, pad: ui.Insets.xy(16.0, 12.0) } }
     s.fields[i].e.declare(mut v, "f-$name", label, st)
-}
-
-/// Nine dots, a wave over them. It steps with the page's own beat, eight times a second.
-pub fn dots(s: Phone, mut v: ui.View<Msg>, key: str, side: f32, ink: ui.Color) {
-    let d = side * 0.2
-    let step = side * 0.36
-    let b = s.beat
-    v.canvas_static(key, ui.Size { w: side, h: side }) { mut c =>
-        for r in 0u64..3 { for q in 0u64..3 {
-            let on = (b + 9 - r - (2 - q)) % 5
-            let x = side * 0.04 + step * q.to_f32()
-            let y = side * 0.04 + step * r.to_f32()
-            c.line(ui.canvas.Pt { x: x + d * 0.5 - 0.01, y: y + d * 0.5 }, ui.canvas.Pt { x: x + d * 0.5 + 0.01, y: y + d * 0.5 }, ui.canvas.StrokeStyle { width: d, ink: ink.with_alpha(if on < 2 { 1.0 } else if on == 2 { 0.55 } else { 0.22 }), caps: ui.CAP_ROUND })
-        } }
-    }
-    v.decorative()
-}
-
-/// Each standing has a shape of its own, and says so.
-pub fn mark(s: Phone, mut v: ui.View<Msg>, m: Mark, size: f32 = 18.0) {
-    let p = s.l.p
-    match m {
-        .Working => { dots(s, mut v, "mark", size - 2.0, p.warning); return }
-        .Read => { v.row("mark", ui.Box { w: fixed(size), h: fixed(size), align: .Center, justify: .Center }) { mut v => v.rect("d", ui.Box { style: v.style(ui.Style { bg: .Some(p.faint), corners: .Circle }), w: fixed(4.0), h: fixed(4.0) }) }; return }
-        _ => {}
-    }
-    let (glyph, ink) = match m {
-        .Asks => (zlo.kit.glyphs.CIRCLE_ALERT, p.accent)
-        .Stopped => (zlo.kit.glyphs.CIRCLE_X, p.danger)
-        .News => (zlo.kit.glyphs.CIRCLE_CHECK, p.success)
-        .Awake => (zlo.kit.glyphs.ALARM_CLOCK, p.success)
-        _ => (zlo.kit.glyphs.CIRCLE_PAUSE, p.muted)
-    }
-    zlo.kit.icon(mut v, "mark", glyph, size, ink)
-}
-
-/// How far work is: a dash for each step, or one bar when there are many.
-pub fn steps(s: Phone, mut v: ui.View<Msg>, done: u32, total: u32) {
-    let p = s.l.p
-    v.row("far", ui.Box { w: .Fill, h: fixed(18.0), gap: 10.0, align: .Center }) { mut v =>
-        v.row("bar", ui.Box { w: .Fill, h: fixed(3.0), gap: 3.0 }) { mut v =>
-            let n = std.num.min<u32>(total, 24)
-            for i in 0u64..n.to_u64() {
-                let reached = (i.to_u32() * total) / n
-                let ink = if reached < done { p.warning } else if reached == done { p.warning.with_alpha(if s.beat % 8 < 4 { 0.65 } else { 0.4 }) } else { p.text.with_alpha(0.13) }
-                v.rect("b$i", ui.Box { style: v.style(ui.Style { bg: .Some(ink), radius: 1.5 }), w: .Fill, h: .Fill })
-            }
-        }
-        zlo.kit.line(mut v, s.l, "n", "$done of $total", set(12.0, 16.0, p.muted, zlo.kit.MONO))
-    }
 }
 
 /// The provider's own mark, else the first letter of its name.
@@ -173,29 +129,6 @@ fn logo_glyph(k: str, ink: ui.Color) -> (str, ui.Color) {
     }
 }
 
-/// A profile's own picture, else its letters in a colour that stays with its name.
-pub fn face(s: Phone, mut v: ui.View<Msg>, key: str, id: str, name: str, size: f32) {
-    for p in s.profiles {
-        if p.profile_id == id && p.icon_revision is .Some(rev) && s.pictures.lookup("$id@$rev") is .Some(n) && n > 0 {
-            v.image_styled(key, ui.Size { w: size, h: size }, ui.ImageId { raw: n }, v.style(ui.Style { radius: size * 0.28 }))
-            return
-        }
-    }
-    let inks: [u32; 6] = if s.l.p.light { [0x5044A1, 0x00657D, 0x046347, 0x874900, 0x773699, 0xA02343] } else { [0xAFA5FF, 0x6DD9F3, 0x72DEB1, 0xFFC576, 0xD4A0FF, 0xFF92AB] }
-    // The colour the name had in the app before: Java's hash of it.
-    let h: u32 = 0
-    for c in name.chars() { h = h.wrapping_mul(31).wrapping_add(c) }
-    let signed = h.to_i32().to_i64()
-    let ink = zlo.kit.rgb(inks[(((signed % 6) + 6) % 6).to_u64()])
-    let letters = ""
-    for w in name.replace("-", " ").replace("_", " ").split_whitespace() { if letters.len() < 2 && !w.is_empty() { letters.push(w[0..std.text.next_grapheme(w, 0)].upper()) } }
-    let st = v.style(ui.Style { bg: .Some(ink.with_alpha(0.12)), border_w: 1.0, border: .Some(ink.with_alpha(0.35)), radius: size * 0.28 })
-    v.row(key, ui.Box { style: st, w: fixed(size), h: fixed(size), align: .Center, justify: .Center }) { mut v =>
-        zlo.kit.line(mut v, s.l, "t", if letters.is_empty() { "Z" } else { letters }, zlo.kit.Type { pt: size * 0.38, line: size * 0.5, ink, face: zlo.kit.SANS_SEMIBOLD, scales: false })
-    }
-    v.decorative()
-}
-
 /// Words that wrap, `most` lines at most; answers their height.
 pub fn words(s: Phone, mut v: ui.View<Msg>, key: str, text: str, t: zlo.kit.Type, w: f32, most: u32 = 0) {
     let none = zlo.kit.Reader.off()
@@ -205,10 +138,10 @@ pub fn words(s: Phone, mut v: ui.View<Msg>, key: str, text: str, t: zlo.kit.Type
 /// The top of a page that was opened over another.
 pub fn bar(s: Phone, mut v: ui.View<Msg>, title: str, under: str, tail: |mut ui.View<Msg>| -> ()) {
     let p = s.l.p
-    v.row("top", ui.Box { w: .Fill, h: fixed(58.0), align: .Center, pad: pad(4.0, 0.0, 4.0, 0.0) }) { mut v =>
+    v.row("top", ui.Box { w: .Fill, h: fixed(52.0), align: .Center, pad: pad(4.0, 0.0, 4.0, 0.0) }) { mut v =>
         tool(s, mut v, "back", "Back", zlo.kit.glyphs.ARROW_LEFT, p.text, .Back)
         v.col("names", ui.Box { w: .Fill, h: .Hug, pad: pad(4.0, 0.0, 4.0, 0.0) }) { mut v =>
-            zlo.kit.line_fill(mut v, s.l, "t", title, set(17.0, 23.0, p.text, zlo.kit.SANS_SEMIBOLD))
+            zlo.kit.line_fill(mut v, s.l, "t", title, set(17.0, 23.0, p.text, zlo.kit.SANS_LEAD))
             v.describe_heading()
             if !under.is_empty() { zlo.kit.line_fill(mut v, s.l, "u", under, set(13.0, 18.0, p.muted)) }
         }

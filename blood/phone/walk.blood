@@ -1,0 +1,218 @@
+/// The walk: everything that waits, one card at a time, the camera flying to each planet as its card comes up. What it
+/// ends with is the whole garden and a word on what was done.
+namespace zlo.phone
+
+@derive(Copy, Eq, Show) pub enum WalkDo { Start, Next, Before, End, Settle, Read }
+
+pub struct Stop {
+    /// The item that waits, or the conversation whose result it is.
+    pub key: str
+    pub thread: str
+    pub result: bool
+}
+
+/// No stops: nobody walks.
+pub struct Walk {
+    pub stops: Vec<Stop> = []
+    pub at: u64 = 0
+    pub answered: u64 = 0
+    pub read: u64 = 0
+    /// Past the last one.
+    pub over: bool = false
+    /// How far the card is pushed aside, in points.
+    pub x: zlo.mission.orrery.Glide = zlo.mission.orrery.Glide {}
+    pub held: bool = false
+    /// The result on the card, parsed.
+    pub doc: Option<zlo.kit.Doc> = .None
+}
+
+pub fn Phone.walking(s: Phone) -> bool { !s.walk.stops.is_empty() }
+
+/// Where the camera is for the card on top.
+fn Walk.at_place(w: Walk, s: Phone) -> (Option<str>, Option<zlo.mission.model.NodeId>) {
+    if w.over || w.at >= w.stops.len() { return (.None, .None) }
+    let thread = w.stops[w.at].thread
+    let .Some(home) = s.garden.store.home_of(thread) else { return (.None, .None) }
+    if s.garden.store.task(thread) is .Some(_) { return (.Some(home), .Some(.Task(thread.clone()))) }
+    if s.garden.store.project_of(thread) is .Some(p) { return (.Some(home), .Some(.Project(p.project_id.clone()))) }
+    (.Some(home), .None)
+}
+
+fn Phone.set_out(mut s: Phone) {
+    let stops: Vec<Stop> = [Stop { key: a.item.clone(), thread: a.thread.clone(), result: false } for a in s.asks]
+    for t in s.news { stops.push(Stop { key: t.clone(), thread: t.clone(), result: true }) }
+    if stops.is_empty() { return }
+    s.sheet = .None
+    s.walk = Walk { stops: move stops }
+    s.pane.held = false
+    s.arrive()
+}
+
+/// A card came up: what it shows is made ready.
+fn Phone.arrive(mut s: Phone) {
+    s.write("other", "")
+    let doc: Option<zlo.kit.Doc> = .None
+    if !s.walk.over && s.walk.at < s.walk.stops.len() && s.walk.stops[s.walk.at].result {
+        if s.garden.store.project_of(s.walk.stops[s.walk.at].thread) is .Some(p) && p.outcome is .Some(said) { doc = .Some(zlo.kit.Doc.read(said)) }
+    }
+    s.walk.doc = move doc
+}
+
+/// On to the next card, or back to the one before: it comes in from the side it was called from.
+fn Phone.walk_to(mut s: Phone, by: i64) {
+    s.walk.held = false
+    if by < 0 {
+        if s.walk.over { s.walk.over = false } else if s.walk.at == 0 { s.walk.x.to = 0.0; return } else { s.walk.at -= 1 }
+    } else if s.walk.at + 1 >= s.walk.stops.len() { s.walk.over = true } else { s.walk.at += 1 }
+    s.walk.x = zlo.mission.orrery.Glide { x: if by < 0 { -s.w } else { s.w }, v: 0.0, to: 0.0 }
+    s.order(BUZZ, if s.walk.over { "done" } else { "tick" })
+    s.arrive()
+}
+
+/// What the card on top stands for has gone some other way: the walk goes on without it.
+pub fn Phone.walk_tidy(mut s: Phone) {
+    if s.walk.over || s.walk.at >= s.walk.stops.len() || s.walk.stops[s.walk.at].result { return }
+    let key = s.walk.stops[s.walk.at].key.clone()
+    if s.asks.find_index({ a => a.item == key }) is .None { s.walk_to(1) }
+}
+
+pub fn Phone.walks(mut s: Phone, what: WalkDo) {
+    match what {
+        .Start => s.set_out()
+        .Next => s.walk_to(1)
+        .Before => s.walk_to(-1)
+        .End => { s.walk = Walk {}; s.order(HIDE_KEYS); s.refresh() }
+        .Settle | .Read => {
+            if s.walk.at >= s.walk.stops.len() { return }
+            let thread = s.walk.stops[s.walk.at].thread.clone()
+            s.walk.read += 1
+            if what is .Settle { s.on(.Settle { thread, on: true }) } else { s.read(thread) }
+            s.walk_to(1)
+            s.refresh()
+        }
+    }
+}
+
+/// An answer was given on the card.
+fn Phone.answered(mut s: Phone, home: str) {
+    s.garden.rig.spark(home)
+    if !s.walking() { return }
+    s.walk.answered += 1
+    s.walk_to(1)
+}
+
+// ---- how it is drawn ----
+
+fn walk(s: Phone, mut v: ui.View<Msg>, w: Walk) {
+    let p = s.l.p
+    let n = w.stops.len()
+    v.row("top", ui.Box { w: .Fill, h: fixed(44.0), align: .Center, pad: pad(GUTTER, 0.0, 4.0, 0.0) }) { mut v =>
+        v.row("far", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            if n <= 16 {
+                for i in 0..n {
+                    let ink = if w.over || i < w.at { p.text.with_alpha(0.5) } else if i == w.at { if w.stops[i].result { p.text } else { s.mark_ink(.Asks) } } else { p.text.with_alpha(0.16) }
+                    v.rect("d$i", ui.Box { style: v.style(ui.Style { bg: .Some(ink), radius: 2.0 }), w: if i == w.at && !w.over { fixed(22.0) } else { fixed(8.0) }, h: fixed(4.0) })
+                }
+            } else { zlo.kit.line(mut v, s.l, "n", "${w.at + 1} of $n", set(13.0, 18.0, p.muted, zlo.kit.SANS_MEDIUM)) }
+        }
+        tool(s, mut v, "x", "Back to the garden", zlo.kit.glyphs.CLOSE, p.muted, .Walk(.End), 19.0)
+    }
+    let x = w.x.x
+    let much = 1.0 - std.f32.min(std.f32.abs(x) / s.w, 1.0) * 0.7
+    v.row("slide", ui.Box { w: .Fill, h: .Fill, justify: if x < 0.0 { .End } else { .Start } }) { mut v =>
+        if x > 0.0 { v.spacer("l", fixed(x), fixed(0.0)) }
+        v.col("card", ui.Box { style: v.style(ui.Style { opacity: much }), w: fixed(s.w), h: .Fill }) { mut v =>
+            if w.over { walk_end(s, mut v, w) }
+            else if w.at < n { if w.stops[w.at].result { walk_result(s, mut v, w, w.stops[w.at].thread) } else { for a in s.asks { if a.item == w.stops[w.at].key { walk_ask(s, mut v, a) } } } }
+        }
+        if x < 0.0 { v.spacer("r", fixed(0.0 - x), fixed(0.0)) }
+    }
+}
+
+/// Whose it is, over what it says.
+fn walk_head(s: Phone, mut v: ui.View<Msg>, home: str, from: str, m: Mark, at: i64) {
+    let p = s.l.p
+    v.row("who", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        face(s, mut v, "f", home, s.name_of(home), 30.0)
+        zlo.kit.line_fill(mut v, s.l, "n", from, set(14.0, 20.0, p.muted, zlo.kit.SANS_MEDIUM))
+        zlo.kit.line(mut v, s.l, "t", short(s.now - at), set(13.0, 18.0, p.faint))
+        mark(s, mut v, m, 16.0)
+    }
+}
+
+fn walk_ask(s: Phone, mut v: ui.View<Msg>, a: Ask) {
+    let p = s.l.p
+    let w = s.w - 2.0 * GUTTER
+    v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: pad(GUTTER, 2.0, GUTTER, 12.0) }) { mut v =>
+        walk_head(s, mut v, a.home, a.from, if a.stopped { .Stopped } else { .Asks }, a.at)
+        words(s, mut v, "t", a.title, set(23.0, 30.0, p.text, zlo.kit.SANS_TITLE), w)
+        if !a.why.is_empty() { words(s, mut v, "why", a.why, set(16.0, 24.0, p.muted), w) }
+        if !a.exactly.is_empty() { exactly(s, mut v, a.item, a.exactly, w) }
+        if !a.change.is_empty() { exactly(s, mut v, "${a.item}-change", a.change, w, true) }
+        if a.blocks > 0 { zlo.kit.line(mut v, s.l, "blocks", if a.blocks == 1 { "1 other task waits for this" } else { "${a.blocks} other tasks wait for this" }, set(13.0, 18.0, p.muted)) }
+        if !a.elsewhere.is_empty() { zlo.kit.para(mut v, s.l, "else", a.elsewhere, set(14.0, 20.0, p.muted)) }
+        if a.list { choices(s, mut v, a.item, a.choices, a.words) }
+    }
+    walk_foot(s, mut v) { mut v =>
+        if !a.list && !a.choices.is_empty() { v.row("a", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v => for c in a.choices { push(s, mut v, c.id, c.label, .Plain, true, .Decide { item: a.item.clone(), choice: c.id.clone() }) } } }
+        v.row("b", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            push(s, mut v, "open", "Open it", .Quiet, false, .Open { thread: a.thread.clone() })
+            v.space()
+            push(s, mut v, "later", "Not now", .Quiet, false, .Walk(.Next))
+        }
+    }
+}
+
+fn walk_result(s: Phone, mut v: ui.View<Msg>, w: Walk, thread: str) {
+    let p = s.l.p
+    let wide = s.w - 2.0 * GUTTER
+    let .Some(r) = s.row_of(thread) else { return }
+    let home = s.rows[r].profile_id
+    v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: pad(GUTTER, 2.0, GUTTER, 12.0) }) { mut v =>
+        walk_head(s, mut v, home, s.name_of(home), .News, s.rows[r].last_activity_at)
+        words(s, mut v, "t", title_of(s.rows[r]), set(23.0, 30.0, p.text, zlo.kit.SANS_TITLE), wide)
+        if w.doc is .Some(d) { zlo.kit.document(mut v, s.l, "doc", d, s.doc_look(wide), { move what => Msg.Say { what } }) }
+        else { zlo.kit.para(mut v, s.l, "none", "It is done. Open it to read what came of it.", set(16.0, 24.0, p.muted)) }
+        if s.garden.store.project_of(thread) is .Some(x) {
+            if x.changed is .Some(c) && c.files > 0 && !c.undone {
+                v.row("changed", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    zlo.kit.line(mut v, s.l, "f", if c.files == 1 { "1 file changed" } else { "${c.files} files changed" }, set(14.0, 20.0, p.muted))
+                    zlo.kit.line(mut v, s.l, "a", "+${c.added}", set(14.0, 20.0, s.plus(), zlo.kit.SANS_MEDIUM))
+                    zlo.kit.line(mut v, s.l, "r", "−${c.removed}", set(14.0, 20.0, s.minus(), zlo.kit.SANS_MEDIUM))
+                }
+            }
+            for i in 0..std.num.min<u64>(x.made.len(), 4) { v.row_at("made", i, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v => zlo.kit.icon(mut v, "i", zlo.kit.glyphs.FILE, 15.0, p.muted); zlo.kit.line_fill(mut v, s.l, "t", x.made[i].name, set(14.0, 20.0, p.text)) } }
+        }
+    }
+    walk_foot(s, mut v) { mut v =>
+        v.row("a", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            push(s, mut v, "keep", "Keep", .Plain, true, .Walk(.Read))
+            push(s, mut v, "settle", "Settle", .Strong, true, .Walk(.Settle))
+        }
+        v.row("b", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            push(s, mut v, "open", "Reply", .Quiet, false, .Open { thread: thread.clone() })
+            v.space()
+            push(s, mut v, "later", "Not now", .Quiet, false, .Walk(.Next))
+        }
+    }
+}
+
+@inline
+fn walk_foot(s: Phone, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: 4.0, pad: pad(GUTTER, 6.0, GUTTER, 6.0 + s.bottom) }) { mut v => body(mut v) }
+}
+
+fn walk_end(s: Phone, mut v: ui.View<Msg>, w: Walk) {
+    let p = s.l.p
+    v.col("end", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: pad(GUTTER, 26.0, GUTTER, 10.0 + s.bottom) }) { mut v =>
+        let left = s.asks.len()
+        words(s, mut v, "t", if left == 0 { "Nothing waits on you any more." } else { "That was the round." }, set(27.0, 34.0, p.text, zlo.kit.SANS_TITLE), s.w - 2.0 * GUTTER)
+        let said: Vec<str> = []
+        if w.answered > 0 { said.push("${capital(count(w.answered))} answered") }
+        if w.read > 0 { said.push(if said.is_empty() { "${capital(count(w.read))} read" } else { "${count(w.read)} read" }) }
+        if left > 0 { said.push(if said.is_empty() { "${capital(count(left))} still waiting" } else { "${count(left)} still waiting" }) }
+        if !said.is_empty() { zlo.kit.para(mut v, s.l, "u", "${std.text.join(said, ", ")}.", set(17.0, 25.0, p.muted)) }
+        v.spacer("g", fixed(0.0), .Fill)
+        push(s, mut v, "done", "Back to the garden", .Strong, true, .Walk(.End))
+    }
+}

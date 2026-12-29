@@ -1,0 +1,54 @@
+/// What Nova says on the sheet when nobody asked: how the day stands in one or two short sentences, and what of it
+/// leads somewhere.
+namespace zlo.phone
+
+const NUMBERS: [str; 13] = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+/// Small numbers as words.
+pub fn count(n: u64) -> str { if n < 13 { NUMBERS[n].clone() } else { "$n" } }
+pub fn capital(w: str) -> str { if w.is_empty() { "" } else { let n = std.text.next_grapheme(w, 0); "${w[0..n].upper()}${w[n..]}" } }
+
+/// "Thesis", "Thesis and Ops", "Thesis, Ops and two more".
+fn Phone.listed(s: Phone, ids: Vec<str>) -> str {
+    let n = ids.len()
+    if n == 0 { "" } else if n == 1 { s.name_of(ids[0]) } else if n == 2 { "${s.name_of(ids[0])} and ${s.name_of(ids[1])}" } else { "${s.name_of(ids[0])}, ${s.name_of(ids[1])} and ${count(n - 2)} more" }
+}
+
+fn once(mut all: Vec<str>, id: str) { if !all.contains(id) { all.push(id.clone()) } }
+
+/// The day, strongest first; at most two sentences.
+pub fn Phone.day_said(s: Phone) -> str {
+    if s.link is .Broken { why } { return if why.is_empty() { "Your computer can't be reached." } else { why.clone() } }
+    if !s.loaded { return "One moment." }
+    let (asks, broke, news, busy): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
+    let (n, halted): (u64, u64) = (0, 0)
+    for a in s.asks { if a.stopped { halted += 1; once(mut broke, a.home) } else { n += 1; once(mut asks, a.home) } }
+    for t in s.news { if s.row_of(t) is .Some(r) { once(mut news, s.rows[r].profile_id) } }
+    for p in s.garden.sky.planets { if p.tally.working > 0 { once(mut busy, p.profile_id) } }
+    let said: Vec<str> = []
+    if n == 1 { said.push("${s.listed(asks)} waits on you.") }
+    else if n > 1 { said.push(if asks.len() == 1 { "${capital(count(n))} things wait on you in ${s.listed(asks)}." } else if asks.len() == 2 { "${s.listed(asks)} wait on you." } else { "${capital(count(n))} things wait on you." }) }
+    if halted > 0 { said.push(if halted == 1 { "Something stopped in ${s.listed(broke)}." } else { "${capital(count(halted))} stopped on an error." }) }
+    let k = s.news.len()
+    if said.len() < 2 && k > 0 { said.push(if k == 1 { "${s.listed(news)} has a new result." } else { "${capital(count(k))} results are ready to read." }) }
+    if said.len() < 2 && !busy.is_empty() { said.push(if busy.len() == 1 { "${s.listed(busy)} is working." } else { "${s.listed(busy)} are working." }) }
+    if said.is_empty() { return if s.rows.is_empty() { "All set. Ask Nova for the first thing." } else { "All quiet. Nothing needs you." } }
+    if n == 0 && halted == 0 && k == 0 { said.push("Nothing needs you.") }
+    std.text.join(said, " ")
+}
+
+fn day_row(s: Phone, mut v: ui.View<Msg>) {
+    let p = s.l.p
+    v.col("day", ui.Box { w: .Fill, h: .Hug, gap: 14.0, pad: pad(GUTTER, 4.0, GUTTER, 8.0) }) { mut v =>
+        words(s, mut v, "t", s.day_said(), set(22.0, 28.0, if s.link is .Broken { .. } { p.danger } else { p.text }, zlo.kit.SANS_TITLE), s.w - 2.0 * GUTTER)
+        v.describe_heading()
+        let n = s.asks.len()
+        let k = s.news.len()
+        if s.link is .Broken { .. } { push(s, mut v, "again", "Try again", .Plain, false, .Again, zlo.kit.glyphs.REFRESH_CW) }
+        else if n + k > 0 {
+            v.row("go", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                push(s, mut v, "walk", if n > 0 { if n == 1 { "Answer it" } else { "Go through all ${n}" } } else if k == 1 { "Read it" } else { "Read all $k" }, if n > 0 { .Lit } else { .Plain }, false, .Walk(.Start))
+                if n > 0 && k > 0 { zlo.kit.line(mut v, s.l, "k", if k == 1 { "and 1 new result" } else { "and $k new results" }, set(14.0, 20.0, p.muted)) }
+            }
+        }
+    }
+}

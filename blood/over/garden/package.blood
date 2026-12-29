@@ -1,0 +1,11 @@
+/// The desktop's garden, as the phone uses it: `../../build.sh` puts its files here as they are (`mission/orrery`,
+/// `sky`, `glaze`, `optics`, `model`, `words`), and what they ask of the rest of that app is in `near.blood`.
+Package {
+    name: "zlo.mission"
+    caps: [.Fs, .Net, .Process, .Env, .Stdio, .Clock, .Random, .Scheduler]
+    deps: [
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "zlo.client", allow_ffi: true, caps: [.Fs, .Net, .Process, .Env, .Stdio, .Clock, .Random, .Scheduler] },
+        Dep { name: "zlo.kit" },
+    ]
+}

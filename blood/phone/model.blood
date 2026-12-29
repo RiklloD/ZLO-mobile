@@ -20,12 +20,14 @@ pub const HOSTS: u32 = 9
 pub const PICK: u32 = 10
 pub const SCAN: u32 = 11
 pub const BUZZ: u32 = 12
-/// A profile's own picture: `a` its id, `b` what the engine sent.
-pub const PICTURE: u32 = 13
 /// The connection is tried again.
 pub const AGAIN: u32 = 14
 pub const HIDE_KEYS: u32 = 15
 pub const LEAVE: u32 = 16
+/// `id` 1: the camera flies, and every frame of the screen is wanted; 0: whatever the system likes.
+pub const RATE: u32 = 17
+/// `id` 1: tells how the phone is held (`TILTED`), 0 no more.
+pub const TILT: u32 = 18
 
 /// The kinds of an event from Kotlin. Each starts with a head of 24 bytes (`Phone.arrived`).
 pub const START: i32 = 1
@@ -39,23 +41,29 @@ pub const AWAKE: i32 = 8
 pub const BEATS: i32 = 9
 pub const KNOWN: i32 = 10
 pub const PICKED: i32 = 11
-pub const SHOWN: i32 = 12
 pub const OPENED: i32 = 13
+/// How the phone leans from where it was held: `id` holds two angles, thousandths of a radian, 32 bits each.
+pub const TILTED: i32 = 15
 
 pub struct Order { pub op: u32, pub id: u64, pub a: str = "", pub b: str = "" }
 
 @derive(Copy, Eq, Show) pub enum Shelf { Inbox, Working, Snoozed, Settled }
-@derive(Copy, Eq, Show) pub enum Tab { Inbox, Profiles, Computers }
 @derive(Copy, Eq, Show) pub enum Seg { Active, Pinned, Settled }
 @derive(Copy, Eq, Show) pub enum Sift { All, Pinned, Snoozed, Settled, Automations }
 @derive(Copy, Eq, Show) pub enum Part { Tasks, Queue, Git }
 
-/// A page over the tabs, the newest last.
+/// Nova in the composer and the lists, as a profile is.
+pub const NOVA: str = "nova"
+
+/// A page over the whole garden, the newest last.
 @derive(std.Eq) pub enum Place {
+    /// Its planet.
     Profile { id: str }
     /// `Phone.talks` holds it.
     Talk { no: u64 }
+    /// Every planet, and every conversation by its words.
     Search
+    Computers
     Devices
     Alerts
     Pairing
@@ -64,12 +72,12 @@ pub struct Order { pub op: u32, pub id: u64, pub a: str = "", pub b: str = "" }
 
 /// What lies over a page from the foot of the screen.
 @derive(std.Eq) pub enum Sheet {
-    Hosts
     Host { env: str }
-    Filter
     Actions { thread: str }
+    /// When a conversation comes back.
+    Later { thread: str }
+    /// Nova, or any profile, is told something.
     Begin
-    BeginProfiles
     /// For a conversation, or for the one being begun.
     Models { thread: str }
     Inspect { thread: str }
@@ -93,7 +101,12 @@ pub struct Order { pub op: u32, pub id: u64, pub a: str = "", pub b: str = "" }
 }
 
 @derive(std.Eq) pub enum Msg {
-    Tab { to: Tab }
+    /// All the way out, to the whole garden.
+    Home
+    /// The garden was touched where the finger came down.
+    Tap
+    Rest { to: Rest }
+    Walk(WalkDo)
     Shelf { to: Shelf }
     Back
     Close
@@ -102,7 +115,6 @@ pub struct Order { pub op: u32, pub id: u64, pub a: str = "", pub b: str = "" }
     Open { thread: str }
     Turn { dx: f32, dy: f32 }
     Fold { key: str }
-    Filter { profile: Option<str> }
     Seg { to: Seg }
     Sift { to: Sift }
     Decide { item: str, choice: str }
@@ -193,11 +205,16 @@ pub struct Order { pub op: u32, pub id: u64, pub a: str = "", pub b: str = "" }
 @derive(std.Json) pub struct Kept {
     pub drafts: Map<str, str> = Map.new()
     pub profile: str = ""
-    pub filter: str = ""
+    /// Where the planets stand, the moons round them, and what each planet wears.
+    pub seats: Map<str, u64> = Map.new()
+    pub slots: Map<str, u64> = Map.new()
+    pub dials: Map<str, u64> = Map.new()
+    /// Where the sheet rested.
+    pub rest: Rest = .Mid
 }
 
 /// The strongest thing a row stands for, each with a shape of its own.
-@derive(Copy, Eq, Show) pub enum Mark { Asks, Stopped, News, Working, Waiting, Awake, Read }
+@derive(Copy, Eq, Show) pub enum Mark { Asks, Stopped, News, Working, Hangs, Waiting, Awake, Read }
 
 /// How a word is meant; the colour never says it alone.
 @derive(Copy, Eq, Show) pub enum Tone { Plain, Quiet, Asks, Bad, Good, Busy }
@@ -211,6 +228,8 @@ pub struct Card {
     pub mark: Mark
     pub line: str = ""
     pub tone: Tone = .Quiet
+    /// Whose it is, and what they are called.
+    pub home: str = ""
     pub from: str = ""
     pub logos: Vec<str> = []
     pub at: i64
@@ -236,6 +255,7 @@ pub struct Ask {
     pub item: str
     pub thread: str
     pub title: str
+    pub home: str = ""
     pub from: str
     pub at: i64
     pub stopped: bool = false
@@ -252,14 +272,17 @@ pub struct Ask {
 
 /// One row of any list in the app.
 pub enum Item {
-    Title { key: str, words: str, count: u64, filter: bool }
+    /// How the day stands, in Nova's words, and the way through what waits.
+    Day { key: str }
+    Shelves { key: str }
     Head { key: str, words: str, count: u64 }
     Near { key: str, words: str }
     Ask { key: str, ask: Ask }
-    Card { key: str, card: Card, rule: bool }
+    Card { key: str, card: Card }
     Note { key: str, words: str }
     More { key: str, words: str, say: Msg }
-    Profile { key: str, id: str, name: str, about: str, said: Vec<(str, Tone)>, rule: bool }
+    /// Planets side by side: id, name, the strongest thing each has to say.
+    Planets { key: str, all: Vec<(str, str, str, Tone)> }
     Face { key: str, id: str, name: str, about: str, standing: str }
     Idea { key: str, profile: str, words: str }
     Dated { key: str, id: str, words: str, when: str }
@@ -277,14 +300,15 @@ pub enum Item {
 
 pub fn Item.key(i: Item) -> view str from { i } {
     match i {
-        .Title { key, .. } => key
+        .Day { key } => key
+        .Shelves { key } => key
         .Head { key, .. } => key
         .Near { key, .. } => key
         .Ask { key, .. } => key
         .Card { key, .. } => key
         .Note { key, .. } => key
         .More { key, .. } => key
-        .Profile { key, .. } => key
+        .Planets { key, .. } => key
         .Face { key, .. } => key
         .Idea { key, .. } => key
         .Dated { key, .. } => key
@@ -367,7 +391,7 @@ pub struct Talk {
 /// A file chosen for a message.
 pub struct File { pub name: str, pub mime: str, pub size: u64, pub data: str }
 
-pub struct Toast { pub words: str, pub bad: bool = false, pub undo: Option<str> = .None, pub no: u64 }
+pub struct Toast { pub words: str, pub bad: bool = false, pub undo: Option<str> = .None, pub open: Option<str> = .None, pub no: u64 }
 
 /// What the person did to a row that the computer has not told of yet.
 pub struct Patch { pub state: Option<zlo.client.inbox.InboxState> = .None, pub until: Option<i64> = .None, pub gone: bool = false, pub read: bool = false, pub sent: bool = false }
@@ -383,14 +407,14 @@ pub struct Begin {
     pub why: str = ""
     pub thread: Option<str> = .None
     pub id: str = ""
-    /// The idea it came from.
-    pub from: str = ""
+    /// Every planet is shown to pick from.
+    pub all: bool = false
 }
 
 /// What Nova asked an open app to do.
 pub enum Cue {
     Start { profile: str, name: str, prompt: str, goal: Option<str>, elsewhere: bool }
-    Go { words: str, place: Option<Place>, thread: Option<str>, tab: Option<Tab> }
+    Go { words: str, place: Option<Place>, thread: Option<str> }
     Note { words: str }
 }
 
@@ -451,7 +475,23 @@ pub struct Phone {
     priv seen: std.Set<str> = std.Set.new()
     pub ledger: Map<str, zlo.client.mission.MissionLedgerRow> = Map.new()
 
-    pub tab: Tab = .Inbox
+    pub garden: Garden = Garden {}
+    pub pane: Pane = Pane {}
+    pub walk: Walk = Walk {}
+    /// What a finger on the garden means just now, and the project that is being drawn into its planet.
+    pub pointed: Option<zlo.mission.model.NodeId> = .None
+    pub leaving: Option<str> = .None
+    /// The planet Nova turns to, when the person has just heard of it.
+    pub looked: Option<str> = .None
+    /// Where the finger came down last.
+    pub down: [f32; 2] = [0.0, 0.0]
+    /// What waits on the person, decisions first, and the results nobody has read yet, the newest first.
+    pub asks: Vec<Ask> = []
+    pub news: Vec<str> = []
+    /// Counts up when something every row may show has changed.
+    pub made: u64 = 0
+    /// Every frame of the screen is asked for.
+    priv swift: bool = false
     pub shelf: Shelf = .Inbox
     pub seg: Seg = .Active
     pub sift: Sift = .All
@@ -459,7 +499,6 @@ pub struct Phone {
     pub sheet: Option<Sheet> = .None
     pub talks: Vec<Talk> = []
     pub home: List
-    pub faces: List
     pub hosts: List
     pub profile: List
     pub found: List
@@ -487,32 +526,32 @@ pub struct Phone {
     pub insecure: str = ""
     pub fields: Vec<Field> = []
     pub focus: str = ""
-    pub pictures: Map<str, u32> = Map.new()
     /// A row being pushed aside: its key and how far.
     pub swipe: str = ""
     pub swiped: f32 = 0.0
 }
 
+/// The desktop's own two themes.
 pub fn seed(light: bool) -> zlo.kit.ThemeSeed {
     if light {
-        zlo.kit.ThemeSeed { id: "phone-light", name: "Phone", bg: 0xfdfdfc, shell: 0xf3f2ef, raised: 0xe9e8e4, card: 0xffffff, text: 0x1c1b1a, muted: 0x5f5e5a, faint: 0x8f8d88, accent: 0xb44108, danger: 0xdc2626, warning: 0xb45309, success: 0x15803d }
+        zlo.kit.ThemeSeed { id: "phone-light", name: "Phone", bg: 0xf5f4f0, shell: 0xefede7, raised: 0xe3e0d8, card: 0xfcfbf8, text: 0x141413, muted: 0x524f49, faint: 0x6f6a61, accent: 0x3d5c06, danger: 0xb03025, warning: 0x3d5c06, success: 0x504a43 }
     } else {
-        zlo.kit.ThemeSeed { id: "phone", name: "Phone", bg: 0x050505, shell: 0x050505, raised: 0x1a1a1a, card: 0x0f0f0f, text: 0xededed, muted: 0x9e9e9e, faint: 0x666666, accent: 0xff8a4c, danger: 0xf87171, warning: 0xfbbf24, success: 0x4ade80 }
+        zlo.kit.ThemeSeed { id: "phone", name: "Phone", bg: 0x0f0f0f, shell: 0x161615, raised: 0x242321, card: 0x1a1a19, text: 0xf2f2f0, muted: 0xaaa59e, faint: 0x827c74, accent: 0xdafa9c, danger: 0xe86f5b, warning: 0xdafa9c, success: 0xded8d0 }
     }
 }
 
 fn typed(name: str, hint: str, keys: ui.android.Keyboard, action: ui.android.ReturnKey) -> Field {
-    Field { name: name.clone(), e: ui.android.Editor { placeholder: hint.clone(), keyboard: keys, action, face: zlo.kit.SANS, size: 16.0, line_height: 22.0, caret_rgb: .Some(0xff8a4c) } }
+    Field { name: name.clone(), e: ui.android.Editor { placeholder: hint.clone(), keyboard: keys, action, face: zlo.kit.SANS, size: 16.0, line_height: 22.0, caret_rgb: .Some(0xf2f2f0) } }
 }
 
 pub fn Phone.new() -> Phone {
     let s = Phone {
         l: zlo.kit.Look { p: zlo.kit.Palette.from_seed(seed(false)), hair: 0.5 }
-        home: List.new(96.0), faces: List.new(76.0), hosts: List.new(80.0), profile: List.new(72.0)
+        home: List.new(96.0), hosts: List.new(80.0), profile: List.new(72.0)
         found: List.new(72.0), devices: List.new(64.0), diff: List.new(18.0)
         fields: [
-            typed("entry", "Message or / for commands", .Message, .Newline), typed("address", "mac.tailabc123.ts.net", .Link, .Go),
-            typed("code", "XXXX-XXXX-XXXX", .Plain, .Done), typed("search", "Search conversations", .Text, .Search),
+            typed("entry", "Message, or / for commands", .Message, .Newline), typed("address", "mac.tailabc123.ts.net", .Link, .Go),
+            typed("code", "XXXX-XXXX-XXXX", .Plain, .Done), typed("search", "A planet, or words from a conversation", .Text, .Search),
             typed("start", "What should it do?", .Message, .Newline), typed("goal", "What does done look like?", .Text, .Done),
             typed("rule", "Something all its work should know", .Text, .Done), typed("reason", "What should it do instead?", .Text, .Done),
             typed("secret", "", .Password, .Done), typed("other", "Or in your own words", .Text, .Done), typed("queue", "Queue a follow-up…", .Text, .Send),
@@ -523,14 +562,16 @@ pub fn Phone.new() -> Phone {
     s
 }
 
-fn Phone.dress(mut s: Phone, light: bool) { s.l.p = zlo.kit.Palette.from_seed(seed(light)); s.ink() }
+fn Phone.dress(mut s: Phone, light: bool) { s.l.p = zlo.kit.Palette.from_seed(seed(light)); s.garden.there = false; s.ink() }
 
 /// An empty field shows its hint, which the declaration paints in the field's own ink.
 pub fn Phone.ink(mut s: Phone) {
     let light = s.l.p.light
-    let (ink, hint): (u32, u32) = if light { (0x1c1b1a, 0x8f8d88) } else { (0xededed, 0x7a7a7a) }
+    let (ink, hint): (u32, u32) = if light { (0x141413, 0x77726a) } else { (0xf2f2f0, 0x857f77) }
     for i in 0..s.fields.len() {
         s.fields[i].e.hint_rgb = hint
+        s.fields[i].e.caret_rgb = .Some(ink)
+        if s.fields[i].name == "start" { s.fields[i].e.placeholder = if s.begin.profile == NOVA || s.begin.profile.is_empty() { "What should Nova do?" } else { "What should it do?" } }
         s.fields[i].e.rgb = if s.fields[i].e.value.is_empty() { hint } else { ink }
     }
 }
@@ -574,6 +615,7 @@ pub fn Phone.talk(s: Phone) -> Option<u64> {
 pub fn Phone.find(s: Phone, thread: str) -> Option<u64> { s.talks.find_index({ c => c.thread == thread }) }
 
 pub fn Phone.name_of(s: Phone, profile: str) -> str {
+    if profile == NOVA { return "Nova" }
     for p in s.profiles { if p.profile_id == profile { return p.display_name.clone() } }
     profile.clone()
 }

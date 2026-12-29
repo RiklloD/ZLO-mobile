@@ -1,0 +1,131 @@
+/// The sheet of smoked glass over the garden: where it rests, how a finger moves it, and what it is made of.
+/// Everything that is read lies on it, and it always tells of what the camera is at.
+namespace zlo.phone
+
+/// Where the sheet comes to rest: a sentence at the foot, half the page, or all but a strip of the garden.
+@derive(Copy, Eq, Show, std.Json) pub enum Rest { Low, Mid, Full }
+
+pub struct Pane {
+    /// Its top edge, in points down the page.
+    pub y: zlo.mission.orrery.Glide = zlo.mission.orrery.Glide {}
+    pub rest: Rest = .Mid
+    /// A finger has it.
+    pub held: bool = false
+    /// The next step lands it.
+    pub snap: bool = true
+    last_ns: u64 = 0
+}
+
+/// The line at the foot, with the room round it.
+const LINE_H: f32 = 52.0
+const LINE_ROOM: f32 = 68.0
+/// The sheet's own top: the grip.
+const GRIP_H: f32 = 20.0
+
+/// A conversation keeps a strip of the garden over it, and has no other rest.
+pub fn Phone.is_slim(s: Phone) -> bool {
+    if s.walking() || s.places.is_empty() { return false }
+    s.places[s.places.len() - 1] is .Talk { .. }
+}
+
+/// The page on top has no rest but the highest.
+fn Phone.is_tall(s: Phone) -> bool {
+    if s.walking() || s.places.is_empty() { return false }
+    s.places[s.places.len() - 1] is .Search | .Devices | .Alerts | .Pairing | .Diff { .. } | .Computers
+}
+
+/// Where the sheet's top is at `r`.
+pub fn Phone.rest_y(s: Phone, r: Rest) -> f32 {
+    let full = s.top + 50.0
+    match r {
+        .Full => full
+        .Mid => std.f32.max(std.f32.round(s.h * 0.45), full + 60.0)
+        .Low => std.f32.max(s.h - s.bottom - LINE_ROOM - GRIP_H - s.l.rem(66.0), full + 60.0)
+    }
+}
+
+/// Where the sheet belongs now.
+pub fn Phone.pane_to(s: Phone) -> f32 {
+    if s.link is .Unpaired && s.places.is_empty() { return if s.typing { s.top + 30.0 } else { std.f32.round(s.h * 0.40) } }
+    if s.walking() { return if s.typing { s.top + 30.0 } else { std.f32.round(s.h * 0.36) } }
+    if s.is_slim() {
+        if s.typing { return s.top + 6.0 }
+        let nova = if s.talk() is .Some(i) { s.talks[i].nova } else { false }
+        return s.top + if nova { 122.0 } else { 78.0 }
+    }
+    if s.is_tall() || s.typing && s.sheet is .None { return s.rest_y(.Full) }
+    s.rest_y(s.pane.rest)
+}
+
+/// Steps the sheet to where it belongs. True while it moves.
+pub fn Phone.pane_step(mut s: Phone, now_ns: u64) -> bool {
+    let dt: f32 = 1.0 / 120.0
+    if s.pane.last_ns > 0 && now_ns > s.pane.last_ns { let gone = (now_ns - s.pane.last_ns).to_f32() / 1_000_000_000.0; if gone < 0.1 { dt = gone } }
+    s.pane.last_ns = now_ns
+    let slides = s.card_step(dt)
+    if s.pane.held { return slides }
+    s.pane.y.to = s.pane_to()
+    if s.pane.snap || s.l.reduced { s.pane.snap = false; s.pane.y.snap(); return slides }
+    // From one end to the other it takes a little longer than a short way.
+    s.pane.y.step(dt, 0.42, 0.25) || slides
+}
+
+/// Steps the walk's card to its place. True while it moves.
+fn Phone.card_step(mut s: Phone, dt: f32) -> bool {
+    if !s.walking() || s.walk.held { return false }
+    if s.l.reduced { s.walk.x.snap(); return false }
+    s.walk.x.step(dt, 0.40, 0.5)
+}
+
+pub fn Phone.settle_pane(mut s: Phone, to: Rest) {
+    if s.pane.rest != to { s.order(BUZZ, "tick") }
+    s.pane.rest = to
+    s.pane.held = false
+    if s.places.is_empty() { s.kept.rest = to; s.keep() }
+}
+
+/// A finger moved it by `dy`; past its ends it gives less and less.
+pub fn Phone.drag_pane(mut s: Phone, dy: f32) {
+    if !s.pane.held { s.pane.held = true; s.pane.y.v = 0.0 }
+    let (lo, hi) = if s.is_slim() || s.is_tall() || s.walking() { (s.pane_to(), s.h) } else { (s.rest_y(.Full), s.rest_y(.Low)) }
+    let by = if s.pane.y.x + dy < lo && dy < 0.0 || s.pane.y.x + dy > hi && dy > 0.0 { dy * 0.28 } else { dy }
+    s.pane.y.x = std.f32.max(s.pane.y.x + by, s.top)
+    s.pane.y.to = s.pane.y.x
+}
+
+/// The finger let go at `v` points a second: it goes on to the rest it was thrown at. Thrown far down, a page over the
+/// garden goes away.
+pub fn Phone.drop_pane(mut s: Phone, v: f32) {
+    s.pane.held = false
+    s.pane.y.v = v
+    let aim = s.pane.y.x + v * 0.16
+    if s.walking() { if aim > s.pane_to() + 150.0 { s.on(.Walk(.End)) }; return }
+    if s.is_slim() || s.is_tall() { if aim > s.pane_to() + 150.0 { s.order(BUZZ, "tick"); s.on(.Back) }; return }
+    let best: Rest = .Mid
+    for r in [Rest.Low, Rest.Full] { if std.f32.abs(s.rest_y(r) - aim) < std.f32.abs(s.rest_y(best) - aim) { best = r } }
+    s.settle_pane(best)
+}
+
+/// The sheet may still go up: its list waits until it is all the way there.
+pub fn Phone.may_rise(s: Phone) -> bool { !s.is_slim() && !s.is_tall() && !s.walking() && s.pane.y.x > s.rest_y(.Full) + 0.5 }
+
+/// The smoke in the glass: what is behind it is light and colour only.
+pub fn Phone.smoke(s: Phone) -> ui.Color { if s.l.p.light { zlo.kit.rgb(0xf6f4ee) } else { zlo.kit.rgb(0x151310) } }
+/// What the glass comes out at, for what is mixed on it.
+pub fn Phone.pane_ink(s: Phone) -> ui.Color { if s.l.p.light { zlo.kit.rgb(0xf2efe8) } else { zlo.kit.rgb(0x171411) } }
+
+/// A plate that stands out from the glass it lies on.
+pub fn Phone.plate(s: Phone, much: f32 = 1.0) -> ui.Color { zlo.kit.tint(s.pane_ink(), s.l.p.text, (if s.l.p.light { 0.055 } else { 0.07 }) * much) }
+pub fn Phone.rim(s: Phone, much: f32 = 1.0) -> ui.Color { s.l.p.text.with_alpha((if s.l.p.light { 0.12 } else { 0.11 }) * much) }
+
+/// Smoked glass over the garden, `w` by `h`, its corners `r` round; `foot` rounds the lower ones too.
+fn glass(s: Phone, mut v: ui.View<Msg>, w: f32, h: f32, r: f32, foot: bool, keep: f32) {
+    let radii = ui.CornerRadii { tl: r, tr: r, br: if foot { r } else { 0.0 }, bl: if foot { r } else { 0.0 } }
+    v.stack("glass", ui.Box { style: v.style(ui.Style { clip_children: true, radii: .Some(radii) }), w: fixed(w), h: fixed(h) }) { mut v =>
+        if s.garden.there { v.image("back", ui.Size { w, h }, ui.ImageId { raw: GLASS }) }
+        v.rect("smoke", ui.Box { style: v.style(ui.Style { bg: .Some(s.smoke().with_alpha(if s.garden.there { keep } else { 1.0 })) }), w: .Fill, h: .Fill })
+    }
+    // One lit edge, where the lamp catches it.
+    let edge = if s.l.p.light { zlo.kit.rgb(0xffffff).with_alpha(0.9) } else { zlo.kit.rgb(0xffe9cc).with_alpha(0.20) }
+    v.rect("edge", ui.Box { style: v.style(ui.Style { border_w: 1.0, border: .Some(edge), radii: .Some(radii), bg: .Some(ui.Color.clear()) }), w: fixed(w), h: fixed(if foot { h } else { h + 4.0 }) })
+}

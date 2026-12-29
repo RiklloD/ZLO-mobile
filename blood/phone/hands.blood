@@ -1,0 +1,201 @@
+/// What a finger does. A press is the engine's; every way a finger goes is dealt with here, because one drag may turn
+/// the garden, raise the sheet, scroll its list or push a card aside, and may pass from one to the next on its way.
+namespace zlo.phone
+
+@derive(Copy, Eq) enum Owner { Nobody, Engine, Aside, Spin, Hop, Pane, List, Card }
+
+struct Hand {
+    owner: Owner = .Nobody
+    /// How far it went sideways, in points.
+    way: f32 = 0.0
+}
+
+/// How far a row or a card has to go to mean it.
+const MEANT: f32 = 84.0
+
+priv const BEGAN: u32 = 2
+priv const CHANGED: u32 = 3
+priv const ENDED: u32 = 5
+
+/// The rectangle of the page's list.
+fn list_box(m: Held) -> Option<ui.Rect> {
+    let d = m.surface.inner.window.slab
+    let .Some(node) = d.v.decl.find(list_id()) else { return .None }
+    .Some(d.laid.target[node.to_u64()])
+}
+
+/// The row of the page's list under a finger.
+fn under(mut m: Held, y: f32) -> Option<u64> {
+    let .Some(r) = list_box(m) else { return .None }
+    if y < r.y || y > r.y + r.h { return .None }
+    let at: Option<u64> = .None
+    let _ = m.app.list({ mut f => at = f.row_at(y - r.y); true })
+    at
+}
+
+/// The conversation of row `i`, when it can be pushed aside.
+fn Phone.pushes(s: Phone, i: u64) -> str {
+    if s.places.is_empty() { if i < s.home.items.len() && s.home.items[i] is .Card { card, .. } && card.settles { return card.thread.clone() } }
+    else if s.places[s.places.len() - 1] is .Profile { .. } { if i < s.profile.items.len() && s.profile.items[i] is .Card { card, .. } && card.settles { return card.thread.clone() } }
+    ""
+}
+
+/// Whose a drag is that begins at `x`, `y` and goes sideways or not.
+fn owner_of(mut m: Held, y: f32, side: bool) -> Owner {
+    if m.app.sheet is .Some(_) || !m.app.started { return .Engine }
+    let top = m.app.pane.y.x
+    if m.app.walking() {
+        if y < top + 52.0 { return if side { .Nobody } else { .Pane } }
+        return if side { .Card } else { .Engine }
+    }
+    if m.app.link is .Unpaired && m.app.places.is_empty() { return .Engine }
+    if y < top {
+        if !side { return .Pane }
+        return if m.app.places.is_empty() { .Spin } else if m.app.is_slim() { .Nobody } else { .Hop }
+    }
+    let .Some(r) = list_box(m) else { return .Pane }
+    if y < r.y { return if side { .Nobody } else { .Pane } }
+    if y > r.y + r.h { return if m.app.is_slim() || side { .Engine } else { .Pane } }
+    if !side { return .List }
+    if under(mut m, y) is .Some(i) { let thread = m.app.pushes(i); if !thread.is_empty() { m.app.swipe = thread; m.app.swiped = 0.0; return .Aside } }
+    .Nobody
+}
+
+/// The finger went `dy` down over a list: the sheet rises before its list scrolls, and sinks once the list is at its top.
+/// True when anything moved.
+fn Phone.pull_list(mut s: Phone, dy: f32) -> bool {
+    let left = dy
+    if left < 0.0 && s.may_rise() {
+        let room = s.pane.y.x - s.rest_y(.Full)
+        let by = std.f32.min(-left, room)
+        s.drag_pane(-by)
+        left += by
+    } else if left > 0.0 && !s.is_slim() && s.at_top() { s.drag_pane(left); return true }
+    if left == 0.0 { return true }
+    s.scroll_list(-left)
+}
+
+fn Phone.at_top(mut s: Phone) -> bool {
+    let top = false
+    let _ = s.list({ mut f => let (row, within) = f.top(); top = row == 0 && within <= 0.5; false })
+    top
+}
+
+/// True when the list moved.
+fn Phone.scroll_list(mut s: Phone, by: f32) -> bool {
+    let moved = false
+    let _ = s.list({ mut f => let was = f.top(); f.scroll(by); moved = f.top() != was; false })
+    // What came before is there by the time it is reached.
+    if s.talk() is .Some(i) && s.talks[i].feed.top().0 < 6 && s.talks[i].loaded && s.talks[i].fresh { s.earlier(i) }
+    moved
+}
+
+/// One event of a finger's way or of its fling. Answers whether it was dealt with here, and whether the fling ends.
+fn hand(mut m: Held, ev: ui.engine.HostEvent, text: [u8]) -> (bool, bool) {
+    let (dx, dy) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
+    let glides = (ev.mods >> 19) & 7
+    if glides != 0 {
+        if m.hand.owner is .Engine { return (false, false) }
+        if !(m.hand.owner is .List) { return (true, true) }
+        if glides == CHANGED {
+            // The list goes on by itself; the sheet stays where it is.
+            if !m.app.scroll_list(-dy) { return (true, true) }
+            m.surface.inner.window.invalidate()
+        }
+        return (true, false)
+    }
+    let phase = (ev.mods >> 16) & 7
+    if phase == 0 { return (false, false) }
+    m.app.garden.touched_ns = ev.t_ns
+    if phase == BEGAN {
+        // It moves, so it does not rest.
+        m.press += 1
+        let side = std.f32.abs(dx) > std.f32.abs(dy) * 1.25
+        m.hand = Hand { owner: owner_of(mut m, m.app.down[1], side) }
+        if m.hand.owner is .Engine { return (false, false) }
+        ui.android.cancel(mut m.surface.inner.window)
+        if m.hand.owner is .Card { m.app.walk.held = true }
+        if m.app.pane.held { m.app.pane.held = false }
+    }
+    if m.hand.owner is .Engine { return (false, false) }
+    if phase == BEGAN || phase == CHANGED {
+        m.hand.way += dx
+        match m.hand.owner {
+            .Spin | .Hop => m.app.garden.rig.circle(-dx * TURN, false)
+            .Pane => m.app.drag_pane(dy)
+            .List => { let _ = m.app.pull_list(dy) }
+            .Aside => {
+                let was = m.app.swiped
+                m.app.swiped = was + dx
+                // The hand feels where letting go would do it.
+                if (std.f32.abs(was) > MEANT) != (std.f32.abs(m.app.swiped) > MEANT) { m.app.order(BUZZ, "tick") }
+            }
+            .Card => {
+                // Before the first there is nothing.
+                m.app.walk.x.x += if m.app.walk.at == 0 && m.app.walk.x.x + dx > 0.0 { dx * 0.3 } else { dx }
+                m.app.walk.x.to = m.app.walk.x.x
+            }
+            _ => {}
+        }
+        m.surface.inner.window.invalidate()
+        return (true, false)
+    }
+    // It is over: let go, or taken away.
+    let gone = phase == ENDED
+    let (ux, uy) = ui.android.scroll_velocity(text)
+    let (vx, vy): (f32, f32) = if gone { (-ux / m.app.garden.dense, -uy / m.app.garden.dense) } else { (0.0, 0.0) }
+    let on = false
+    match m.hand.owner {
+        .Spin => if std.f32.abs(vx) > 60.0 { m.app.garden.rig.coast(-vx * TURN) } else { m.app.garden.rig.let_go() }
+        .Hop => {
+            if gone && (std.f32.abs(vx) > 420.0 || std.f32.abs(m.hand.way) > 130.0) { m.app.hop(if m.hand.way < 0.0 { 1 } else { -1 }) } else { m.app.garden.rig.let_go() }
+        }
+        .Pane => m.app.drop_pane(vy)
+        .List => if m.app.pane.held { m.app.drop_pane(vy) } else { on = true }
+        .Aside => {
+            let (thread, by) = (m.app.swipe.clone(), m.app.swiped)
+            m.app.swipe = ""
+            m.app.swiped = 0.0
+            if gone && by < -MEANT { m.app.on(.Settle { thread, on: true }) } else if gone && by > MEANT { m.app.on(.Show { sheet: .Later { thread } }) }
+        }
+        .Card => {
+            let x = m.app.walk.x.x
+            m.app.walk.held = false
+            m.app.walk.x.to = 0.0
+            m.app.walk.x.v = 0.0
+            if gone && (x < -MEANT || x < -20.0 && vx < -420.0) { m.app.on(.Walk(.Next)) } else if gone && (x > MEANT || x > 20.0 && vx > 420.0) { m.app.on(.Walk(.Before)) }
+        }
+        _ => {}
+    }
+    m.surface.inner.window.invalidate()
+    (true, !on)
+}
+
+/// From one planet to the next one round the garden.
+fn Phone.hop(mut s: Phone, by: i64) {
+    let (at, _) = s.where_at()
+    let .Some(id) = at else { return }
+    let .Some(to) = s.beside(id, by) else { return }
+    s.order(BUZZ, "tick")
+    if !s.places.is_empty() { s.places.truncate(s.places.len() - 1) }
+    s.on(.Go { place: .Profile { id: to } })
+}
+
+/// Two fingers: apart goes in, together goes out.
+fn pinched(mut m: Held, ev: ui.engine.HostEvent) {
+    if m.app.sheet is .Some(_) || m.app.walking() || m.app.is_slim() || m.app.is_tall() { return }
+    let ratio = std.f32.from_bits(ev.mods)
+    if !(ratio > 0.2 && ratio < 5.0) || ratio == 1.0 { return }
+    m.app.garden.touched_ns = ev.t_ns
+    let to: Option<str> = if m.app.touches(ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0) is .Body { id } && id is .Profile(p) { .Some(p.clone()) } else { m.app.garden.rig.nearest() }
+    m.app.garden.rig.pull(std.f32.log2(ratio) * PINCH, to, ev.t_ns.to_f64() / 1_000_000_000.0)
+    m.surface.inner.window.invalidate()
+}
+
+/// Where two fingers left the camera: the page follows it there.
+fn Phone.landed_at(mut s: Phone, clock: f64) {
+    let .Some(level) = s.garden.rig.released(clock, false) else { return }
+    s.order(BUZZ, "tick")
+    if level == 0 { if !s.places.is_empty() { s.on(.Home) } }
+    else if s.garden.rig.at_planet() is .Some(id) { let (at, _) = s.where_at(); if at != .Some(id.clone()) { s.on(.Go { place: .Profile { id } }) } }
+}

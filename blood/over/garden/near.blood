@@ -1,0 +1,26 @@
+/// What the garden's words ask of the desktop app: which cloud work runs in, and what day it is here.
+namespace zlo.mission.engines
+
+fn cloud_name(c: zlo.client.orchestration.Cloud) -> str { match c { .Codex => "Codex cloud", .Claude => "Claude cloud", .Antigravity => "Antigravity cloud" } }
+pub fn cloud(e: zlo.client.inbox.InboxEngine) -> Option<zlo.client.orchestration.Cloud> { zlo.client.orchestration.cloud_of(e.runtime_id) }
+
+pub fn task_cloud(t: zlo.client.mission.MapTask) -> Option<str> {
+    if !(t.state is .Known(.Working)) { return .None }
+    if cloud(t.engine) is .Some(c) { .Some(cloud_name(c)) } else { .None }
+}
+
+pub fn project_cloud(p: zlo.client.mission.MapProject) -> Option<str> {
+    if p.working_since is .Some(_) { return if cloud(p.engine) is .Some(c) { .Some(cloud_name(c)) } else { .None } }
+    let all: Option<str> = .None
+    for t in p.tasks {
+        if !(t.state is .Known(.Working)) { continue }
+        let .Some(name) = task_cloud(t) else { return .None }
+        all = if all is .Some(before) && before != name { .Some("Cloud") } else { .Some(name) }
+    }
+    all
+}
+
+/// It was sent to a cloud and no turn of it ran.
+pub fn waits_for_cloud(p: zlo.client.mission.MapProject) -> bool {
+    cloud(p.engine) is .Some(_) && p.working_since is .None && p.last_ended_at is .None && p.outcome is .None && p.tasks.is_empty()
+}

@@ -24,7 +24,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         val engine = Engine.of(this)
         view = BloodView(this, BloodView.Blending.SRGB)
-        // Its marks step eight times a second: no reason to hold the screen at its highest rate.
+        // The screen's highest rate is asked for only while the camera flies (`RATE`).
         view.setBoostAnimations(false)
         view.setDarkStatusBarIcons(isLight(resources.configuration))
         screen = Screen(this, engine, view, view::postEvent)

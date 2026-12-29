@@ -12,7 +12,12 @@ def cut(name, heads):
         del lines[i:j + 1]
     f.write_text("\n".join(lines))
 cut("http.blood", ["priv fn exchange(", "pub fn Client.answered("])
-cut("send.blood", ["pub fn send_once(", "pub fn send_file("])
+cut("send.blood", ["pub fn send_once(", "pub fn send_file(", "pub fn send_chunk("])
+# A phone sends its files with the words: it has no staged file to send in parts.
+f = at / "uploads.blood"
+t = f.read_text()
+if "\npriv fn verify(" not in t: sys.exit("uploads.blood is written in another way")
+f.write_text(t[:t.index("\npriv fn verify(")] + "\n")
 f = at / "http.blood"
 t = f.read_text()
 if "pub bundle Wire = {\n" not in t: sys.exit("the client's Wire is written in another way")

@@ -1,0 +1,7 @@
+/// The person's clock, as the garden's words read it: on a phone a number of minutes, told by Android.
+namespace zlo.local
+
+@derive(Copy)
+pub struct Zone { pub minutes: i64 = 0 }
+
+pub fn Zone.day(z: Zone, ms: i64) -> i64 { std.i64.div_floor(ms + z.minutes * 60_000, 86_400_000) }

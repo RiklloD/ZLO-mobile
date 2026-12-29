@@ -12,11 +12,12 @@ Package {
         Dep { name: "ui.tokens" },
         Dep { name: "zlo.client", allow_ffi: true, caps: [.Fs, .Net, .Process, .Env, .Stdio, .Clock, .Random, .Scheduler] },
         Dep { name: "zlo.kit" },
+        Dep { name: "zlo.mission", allow_ffi: true, caps: [.Fs, .Net, .Process, .Env, .Stdio, .Clock, .Random, .Scheduler] },
     ]
     ffi: Ffi {
         symbols: [
             "blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot",
-            "blood_android_editor", "blood_android_reader", "blood_android_register_view", "zlo_phone_*", "JNI_OnLoad",
+            "blood_android_editor", "blood_android_reader", "blood_android_register_view", "zlo_phone_*", "blood_ui_shader_*", "zlo_scene_*", "JNI_OnLoad",
         ]
         common: Link {
             c_sources: [

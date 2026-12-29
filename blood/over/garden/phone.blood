@@ -1,0 +1,69 @@
+/// What a phone asks of the garden beside the desktop: whether it moves, a sky that fits an upright screen, and
+/// single bodies as small pictures, so that a profile's planet is its face everywhere in the app.
+namespace zlo.mission.orrery
+
+/// Something is on its way, or goes on without end.
+pub fn Rig.is_moving(r: Rig) -> bool { r.moves }
+/// Nothing but light and turning planets moves.
+pub fn Rig.is_ambling(r: Rig) -> bool { r.ambles }
+pub fn Rig.depth_now(r: Rig) -> f32 { r.depth.x }
+
+/// A body by itself as it looks from close by, `side` points square and cut to a disc by whoever shows it.
+fn Scene.alone(mut s: Scene, bodies: Vec<Body>, at: [f32; 3], r: f32, lantern: f32, light: bool, ground: [f32; 3], side: f32) {
+    // The body is a little larger than the picture: nothing of the room behind it is left at the rim.
+    let k = side * 0.5 * (if lantern > 0.0 { 0.80 } else { 1.03 }) / r
+    let lens = Pose { target: at, yaw: 0.0, pitch: 0.14, distance: FOCAL / k, focal: FOCAL, center: [side / 2.0, side / 2.0] }.lens()
+    let lamp: [f32; 3] = if lantern > 0.0 { at } else { [at[0] - 95.0, at[1] + 120.0, at[2] + 150.0] }
+    s.write(bodies, lens, side, side, Air {
+        lamp, lamp_r: lantern, warm: [1.0, 0.79, 0.54], power: if light { 0.9 } else { 1.15 }, squash: [1.08, 0.92], lean: [0.0, 0.0], ripple: [0.0, 0.0], front: 0.0
+        key: if light { 0.9 } else { 0.62 }, ground, garden: 300.0, beam: [1.0, 0.0, 0.0], foot: 0.0, orbits: [0.0, 0.0, 0.0, 0.0], rake: 0.0, haze: 0.0, ring: 0.0, flow: 0.0, spin: 0.0, light
+    })
+}
+
+/// High over the floor, whose light and shadow would show in it.
+const ALOFT: [f32; 3] = [0.0, 900.0, 0.0]
+
+/// The planet of the profile `id`, called `name`, that wears glaze `dial`.
+pub fn planet_alone(id: str, name: str, dial: u64, light: bool, ground: [f32; 3], side: f32, scale: f32) -> Scene {
+    let (hue, much) = zlo.mission.optics.profile_hue(name)
+    let seed: u32 = 7
+    for j in 0..id.len() { seed = seed.wrapping_mul(31).wrapping_add(id.byte(j).to_u32()) }
+    let s = Scene {}
+    s.alone([Body {
+        pos: ALOFT, r: 30.0, matter: .Glaze((dial % 10).to_u8()), seed: (seed % 61).to_u8(), presence: 1.0
+        tint: dye(if light { 0.62 } else { 0.60 }, 0.08 * much + 0.008, hue), second: dye(0.86, 0.03 * much + 0.008, hue + 0.55)
+    }], ALOFT, 30.0, 0.0, light, ground, side)
+    s.at(scale)
+    s
+}
+
+/// A project's moon as the garden shows it, by what it says.
+pub fn moon_alone(sign: zlo.mission.sky.Sign, ember: bool, light: bool, ground: [f32; 3], side: f32, scale: f32) -> Scene {
+    let body = Body { pos: ALOFT, r: 12.0, matter: .Clay, seed: 9, presence: 1.0 }
+    match sign {
+        .Asks | .Broken => { body.matter = .Lamp; body.glow = glow(sign, light) }
+        .News => { body.matter = .Porcelain; body.tint = pearl(light) }
+        .Working => { body.tint = if light { [0.36, 0.34, 0.32] } else { [0.82, 0.78, 0.71] }; if ember { body.matter = .Lamp; body.glow = if light { [0.95, 0.60, 0.07] } else { [1.0, 0.66, 0.11] } } }
+        .Still => body.tint = if light { [0.62, 0.59, 0.54] } else { [0.47, 0.43, 0.38] }
+    }
+    let s = Scene {}
+    s.alone([body], ALOFT, 12.0, 0.0, light, ground, side)
+    s.at(scale)
+    s
+}
+
+/// Nova's lantern.
+pub fn lantern_alone(light: bool, ground: [f32; 3], side: f32, scale: f32) -> Scene {
+    let s = Scene {}
+    s.alone([], ALOFT, LAMP_R, LAMP_R, light, ground, side)
+    s.at(scale)
+    s
+}
+
+/// Brings a sky's orbits closer: on an upright screen the desktop's garden would be a ring of dots. `edge` is how much
+/// of the garden's width the camera fits between the stage's sides, which only the names have to keep to.
+pub fn closer(mut k: zlo.mission.sky.Sky, by: f32, edge: f32) {
+    for p in mut k.planets { p.orbit *= by }
+    for i in 0u64..4 { k.orbits[i] *= by }
+    k.garden *= by * edge
+}
