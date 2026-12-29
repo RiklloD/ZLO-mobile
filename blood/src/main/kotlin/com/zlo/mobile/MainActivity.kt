@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         System.loadLibrary("zlo")
+        Bridge.keep(cacheDir.resolve("garden.vk").path)
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         val engine = Engine.of(this)

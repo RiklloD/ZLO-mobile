@@ -39,6 +39,8 @@ pub struct Garden {
     /// The screen's pixels a point.
     pub dense: f32 = 2.5
     ready: bool = false
+    /// This phone can't paint it: the planets are plain discs.
+    flat: bool = false
     /// What a million pixels take, as the graphics chip said last.
     rate: u64 = 0
     pub stepped_ns: u64 = 0
@@ -52,6 +54,8 @@ pub struct Garden {
     pub timed: bool = false
     /// How far the moons' names are out: they come once the camera has arrived.
     pub named: zlo.mission.orrery.Glide = zlo.mission.orrery.Glide {}
+    /// And the planets' own: they are gone while the camera dives.
+    pub calm: zlo.mission.orrery.Glide = zlo.mission.orrery.Glide { x: 1.0, v: 0.0, to: 1.0 }
     /// How the phone leans is being told.
     pub leans: bool = false
     /// Awake: the app was opened, and the light has gone out over the sand.
@@ -128,16 +132,16 @@ fn Phone.look_now(s: Phone, now_ns: u64) -> zlo.mission.orrery.Look {
     let y = s.pane.y.x
     let (focus, selected) = s.where_at()
     let slim = s.is_slim()
-    // A strip over a conversation is lower than the garden's camera reckons with: its middle is what counts.
-    let stage: [f32; 4] = if slim { let mid = (s.top + y) * 0.5 + 4.0; [10.0, mid - 80.0, 10.0, s.h - mid - 80.0] } else { [34.0, s.top + 46.0, 34.0, std.f32.max(s.h - y, 0.0) + 6.0] }
     let nova = if s.talk() is .Some(i) { s.talks[i].nova } else { false }
+    // A strip over a conversation is lower than the garden's camera reckons with: its middle is what counts.
+    let stage: [f32; 4] = if s.is_aside() { [34.0, s.top + 24.0, s.w - s.pane_x() + 34.0, 24.0] } else if slim { let mid = (s.top + y) * 0.5 + if nova { 30.0 } else { 4.0 }; [10.0, mid - 80.0, 10.0, s.h - mid - 80.0] } else { [34.0, s.top + 46.0, 34.0, std.f32.max(s.h - y, 0.0) + 6.0] }
     let thinking = nova && (if s.talk() is .Some(i) { s.talks[i].t.is_running() || s.talks[i].sending } else { false })
     let attends: Option<str> = if focus is .None && !nova { s.attends() } else { .None }
     zlo.mission.orrery.Look {
         w: s.w, h: s.h, stage, focus, selected, hover: s.pointed.clone(), leaving: s.leaving.clone()
         attends, thinking
         ambient: !s.l.reduced && now_ns < s.garden.touched_ns + WATCHED_NS
-        covered: y < s.top + 60.0 && !slim || s.sheet is .Some(_)
+        covered: !s.is_aside() && y < s.top + 60.0 && !slim || s.sheet is .Some(_)
         light: p.light, ground: [p.bg.r, p.bg.g, p.bg.b]
     }
 }
@@ -145,20 +149,26 @@ fn Phone.look_now(s: Phone, now_ns: u64) -> zlo.mission.orrery.Look {
 /// One step of the garden and the sheet. True while something moves.
 pub fn Phone.step(mut s: Phone, now_ns: u64) -> bool {
     if s.w < 1.0 || s.h < 1.0 { return false }
-    if !s.garden.begun { s.garden.begun = true; s.garden.touched_ns = now_ns; if s.l.reduced { s.garden.rig.still() } else { s.garden.rig.first_light() } }
     let size: [f32; 2] = [s.w, s.h]
     if s.garden.size != size { s.garden.size = size; s.garden.there = false; s.garden.rig.still(); s.pane.snap = true }
     let sliding = s.pane_step(now_ns)
+    // Nothing of it moves before it can be seen, so that the light of the first moment is.
+    if !s.garden.ready && !s.garden.flat { return sliding }
+    if !s.garden.begun { s.garden.begun = true; s.garden.touched_ns = now_ns; if s.l.reduced { s.garden.rig.still() } else { s.garden.rig.first_light() } }
     s.landed_at(now_ns.to_f64() / 1_000_000_000.0)
     if s.l.reduced { s.garden.rig.still() }
     let clock = now_ns.to_f64() / 1_000_000_000.0
     let look = s.look_now(now_ns)
+    // The taller the stage, the more from above.
+    s.garden.rig.stand(std.num.clamp<f32>(((look.h - look.stage[1] - look.stage[3]) / std.f32.max(look.w - look.stage[0] - look.stage[2], 1.0) - 0.75) * 0.42, 0.0, 0.30))
     let sky = std.mem.replace(mut s.garden.sky, zlo.mission.sky.Sky {})
     let moving = s.garden.rig.frame(sky, look, clock)
     s.garden.sky = move sky
     let dt = if s.garden.stepped_ns > 0 && now_ns > s.garden.stepped_ns { std.f32.min((now_ns - s.garden.stepped_ns).to_f32() / 1_000_000_000.0, 0.1) } else { 0.008 }
     s.garden.named.to = if look.focus is .Some(_) && look.selected is .None && !s.garden.rig.flying() { 1.0 } else { 0.0 }
     let naming = s.garden.named.step(dt, if s.garden.named.to > 0.5 { 0.30 } else { 0.12 }, 0.01)
+    s.garden.calm.to = if s.garden.rig.is_diving() { 0.0 } else { 1.0 }
+    if s.garden.calm.step(dt, if s.garden.calm.to > 0.5 { 0.35 } else { 0.10 }, 0.01) { naming = true }
     s.garden.stepped_ns = now_ns
     s.garden.rig.scene.at(s.sharp(sliding))
     if s.garden.rig.is_ambling() && !sliding && !naming {
@@ -174,7 +184,7 @@ pub fn Phone.step(mut s: Phone, now_ns: u64) -> bool {
 fn Phone.sharp(s: Phone, sliding: bool) -> f32 {
     let full = s.garden.dense
     if !s.garden.rig.flying() && !sliding { return full }
-    let seen = std.num.clamp<f32>((s.pane.y.x + 30.0) / s.h, 0.05, 1.0)
+    let seen = std.num.clamp<f32>((s.clear_to() + 30.0) / s.h, 0.05, 1.0)
     let most: f64 = if s.garden.rate == 0 { 0.9 } else { std.num.clamp<f64>(IN_TIME / s.garden.rate.to_f64(), 0.12, 4.0) }
     let all = (s.w * s.h * seen).to_f64() * full.to_f64() * full.to_f64() / 1_000_000.0
     if all <= most { return full }
@@ -184,13 +194,17 @@ fn Phone.sharp(s: Phone, sliding: bool) -> f32 {
 
 /// Paints what is due. Answers whether the page has a new picture to show, and whether there is more to make at once.
 pub fn Phone.paint(mut s: Phone, host: u64) -> (bool, bool) needs { Scene } {
-    if s.w < 1.0 || s.garden.rig.scene.block.is_empty() { return (false, false) }
+    if s.w < 1.0 { return (false, false) }
     if !s.garden.ready {
         let state = Scene.state(host, 0)
-        if state == 2 { s.garden.ready = true } else { if state < 3 { s.order(WAKE, "garden", "", 16) }; return (false, false) }
+        if state == 2 { s.garden.ready = true; return (false, true) }
+        if state == 3 { let first = !s.garden.flat; s.garden.flat = true; return (false, first) }
+        s.order(WAKE, "garden", "", 16)
+        return (false, false)
     }
+    if s.garden.rig.scene.block.is_empty() { return (false, false) }
     // What the sheet hides is seen through its glass only.
-    let seen = if s.pane.y.x > s.h - 10.0 { 1.0f32 } else { (s.pane.y.x + 30.0) / s.h }
+    let seen = std.f32.min((s.clear_to() + 30.0) / s.h, 1.0)
     s.garden.rate = Scene.glass(host, if s.l.p.light { 1.0 } else { 0.72 }, if s.l.p.light { 1.2 } else { 1.45 }, seen)
     let again = s.stills(host)
     let k = s.garden.rig.scene.scale
@@ -287,16 +301,15 @@ fn put(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, align: ui.Align, b
 
 /// The garden and the names in it.
 fn garden(s: Phone, mut v: ui.View<Msg>) {
-    if !s.garden.there { return }
-    v.image("sand", ui.Size { w: s.w, h: s.h }, ui.ImageId { raw: SAND })
-    v.describe(0, "The garden")
+    if s.garden.there { v.image("sand", ui.Size { w: s.w, h: s.h }, ui.ImageId { raw: SAND }); v.describe(0, "The garden") }
+    else if s.garden.flat { flat_garden(s, mut v) } else { return }
     if s.is_slim() || s.garden.rig.hushed() { return }
     let rig = s.garden.rig
     let p = s.l.p
     // Under the sheet nothing is written.
-    v.stack("names", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: fixed(std.f32.max(s.pane.y.x + 8.0, 1.0)) }) { mut v =>
+    v.stack("names", ui.Box { style: v.style(ui.Style { clip_children: true }), w: .Fill, h: fixed(std.f32.max(s.clear_to() + 8.0, 1.0)) }) { mut v =>
         if !rig.links.is_empty() || !rig.dials.is_empty() {
-            v.canvas_static("lines", ui.Size { w: s.w, h: std.f32.max(s.pane.y.x + 8.0, 1.0) }) { mut c =>
+            v.canvas_static("lines", ui.Size { w: s.w, h: std.f32.max(s.clear_to() + 8.0, 1.0) }) { mut c =>
                 for k in rig.links {
                     let (ink, a) = match k.sign { .Asks => (s.mark_ink(.Asks), 0.75f32), .Broken => (s.mark_ink(.Stopped), 0.8f32), _ => (zlo.kit.rgb(if p.light { 0x4a4238 } else { 0xe9ddcb }), if p.light { 0.45f32 } else { 0.36f32 }) }
                     c.line(ui.canvas.Pt { x: k.a[0], y: k.a[1] }, ui.canvas.Pt { x: k.b[0], y: k.b[1] }, ui.canvas.StrokeStyle { width: 1.0, ink: ink.with_alpha(a * k.ink), caps: ui.CAP_ROUND })
@@ -314,6 +327,18 @@ fn garden(s: Phone, mut v: ui.View<Msg>) {
         for i in 0..s.garden.sky.planets.len() { if at != .Some(s.garden.sky.planets[i].profile_id.clone()) { planet_name(s, mut v, i) } }
         if at is .Some(entered) && open is .None && s.garden.named.x > 0.01 { moon_names(s, mut v, entered) }
     }
+}
+
+fn disc(mut c: ui.canvas.Ctx, at: [f32; 2], r: f32, ink: ui.Color) { c.line(ui.canvas.Pt { x: at[0] - 0.01, y: at[1] }, ui.canvas.Pt { x: at[0] + 0.01, y: at[1] }, ui.canvas.StrokeStyle { width: r * 2.0, ink, caps: ui.CAP_ROUND }) }
+
+/// The garden of a phone that can't paint the real one: every body as a disc, where it is.
+fn flat_garden(s: Phone, mut v: ui.View<Msg>) {
+    v.canvas_static("flat", ui.Size { w: s.w, h: s.h }) { mut c =>
+        if s.garden.rig.lamp.r > 0.0 { disc(mut c, s.garden.rig.lamp.at, s.garden.rig.lamp.r, zlo.kit.rgb(0xf3d9ae)) }
+        for g in s.garden.rig.globes { if g.tag.r > 0.0 { let (hue, much) = g.wears(); disc(mut c, g.tag.at, g.tag.r * 0.8, zlo.mission.optics.tint(hue, much)) } }
+        for m in s.garden.rig.moons { if m.tag.r > 0.0 { disc(mut c, m.tag.at, m.dot(), s.sign_ink(m.says())) } }
+    }
+    v.describe(0, "The garden")
 }
 
 /// How far something is, as a ring that closes: a piece a step where there is room to tell them apart.
@@ -335,21 +360,25 @@ fn Phone.sign_ink(s: Phone, sign: zlo.mission.sky.Sign) -> ui.Color { match sign
 fn planet_name(s: Phone, mut v: ui.View<Msg>, i: u64) {
     let x = s.garden.sky.planets[i]
     let .Some(t) = s.garden.rig.planet_tag(i, x.profile_id) else { return }
-    if t.ink <= 0.01 || x.index >= s.garden.store.map.profiles.len() { return }
+    let ink = t.ink * s.garden.calm.x
+    if ink <= 0.01 || x.index >= s.garden.store.map.profiles.len() { return }
     let f = s.garden.store.map.profiles[x.index]
     let w = zlo.mission.orrery.NAME_W
     let said = zlo.mission.words.under(x.tally, f)
     put(mut v, "n-${x.profile_id}", t.name[0] + w / 2.0 * (1.0 - t.k), t.name[1], w * t.k, .Center) { mut v =>
-        v.row("name", ui.Box { w: fixed(t.room * t.k), h: .Hug, justify: .Center }) { mut v => over_sand(s, mut v, "t", f.display_name, 14.0 * t.k, zlo.kit.SANS_SEMIBOLD, s.l.p.text, t.ink) }
-        if !said.is_empty() { over_sand(s, mut v, "w", said[0].words, 12.0 * t.k, zlo.kit.SANS_MEDIUM, s.sign_ink(said[0].sign), t.ink) }
+        v.row("name", ui.Box { w: fixed(t.room * t.k), h: .Hug, justify: .Center }) { mut v => over_sand(s, mut v, "t", f.display_name, 14.0 * t.k, zlo.kit.SANS_SEMIBOLD, s.l.p.text, ink) }
+        if !said.is_empty() { over_sand(s, mut v, "w", said[0].words, 12.0 * t.k, zlo.kit.SANS_MEDIUM, s.sign_ink(said[0].sign), ink) }
     }
 }
+
+/// Whether a disc reaches into a box.
+fn reaches(b: [f32; 4], at: [f32; 2], r: f32) -> bool { std.f32.hypot(at[0] - std.num.clamp<f32>(at[0], b[0], b[2]), at[1] - std.num.clamp<f32>(at[1], b[1], b[3])) < r }
 
 /// A moon's name stands under it: beside it, where the desktop has it, an upright screen has no room. What calls for
 /// the person is named first, and a name that would lie on another waits for its place in the list.
 fn moon_names(s: Phone, mut v: ui.View<Msg>, entered: str) {
     let wide: f32 = 116.0
-    let foot = s.pane.y.x - 6.0
+    let foot = s.clear_to() - 6.0
     let had: Vec<[f32; 4]> = []
     for x in s.garden.sky.planets {
         if x.profile_id != entered { continue }
@@ -360,10 +389,15 @@ fn moon_names(s: Phone, mut v: ui.View<Msg>, entered: str) {
             let t = s.garden.rig.moons[j].tag
             if t.r <= 0.0 { continue }
             let .Some(p) = s.garden.store.project(x.moons[i].project_id) else { continue }
-            let left = std.num.clamp<f32>(t.at[0] - wide / 2.0, 8.0, s.w - wide - 8.0)
+            let left = std.num.clamp<f32>(t.at[0] - wide / 2.0, 8.0, (if s.is_aside() { s.pane_x() } else { s.w }) - wide - 8.0)
             let top = t.at[1] + std.f32.max(s.garden.rig.moons[j].dot(), 9.0) + 9.0
             let box: [f32; 4] = [left, top, left + wide, top + 17.0]
+            // It needs bare ground: no other name, no moon and no planet under it.
             if box[3] > foot || had.any({ b => b[0] < box[2] && box[0] < b[2] && b[1] < box[3] && box[1] < b[3] }) { continue }
+            let long = std.f32.min(zlo.client.words.char_count(p.title).to_f32() * 6.6, wide) / 2.0
+            let on: [f32; 4] = [left + wide / 2.0 - long, top, left + wide / 2.0 + long, box[3]]
+            if s.garden.rig.globes.any({ g => g.tag.r > 0.0 && reaches(on, g.tag.at, g.tag.r * 0.8) }) { continue }
+            if s.garden.rig.moons.any({ m => m.home_id == entered && m.id != x.moons[i].project_id && reaches(on, m.tag.at, 6.0) }) { continue }
             had.push(box)
             put(mut v, "m-${x.moons[i].project_id}", left, top, wide, .Center) { mut v =>
                 over_sand(s, mut v, "t", p.title, 13.0, zlo.kit.SANS_MEDIUM, if x.moons[i].sign is .Still { s.l.p.muted } else { s.l.p.text }, s.garden.named.x)

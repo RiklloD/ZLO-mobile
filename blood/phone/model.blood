@@ -107,6 +107,8 @@ pub const NOVA: str = "nova"
     Tap
     Rest { to: Rest }
     Walk(WalkDo)
+    /// The walk begins at this item.
+    WalkAt { item: str }
     Shelf { to: Shelf }
     Back
     Close
@@ -277,7 +279,8 @@ pub enum Item {
     Shelves { key: str }
     Head { key: str, words: str, count: u64 }
     Near { key: str, words: str }
-    Ask { key: str, ask: Ask }
+    /// Something that waits: the first in full, the others in a line each.
+    Ask { key: str, ask: Ask, whole: bool }
     Card { key: str, card: Card }
     Note { key: str, words: str }
     More { key: str, words: str, say: Msg }
@@ -599,10 +602,10 @@ pub fn Phone.action(mut s: Phone) -> str {
     "${s.nonce}${std.text.from_utf8_lossy(tail)}"
 }
 
-pub fn Phone.tell(mut s: Phone, words: str, bad: bool = false, undo: Option<str> = .None) {
+pub fn Phone.tell(mut s: Phone, words: str, bad: bool = false, undo: Option<str> = .None, open: Option<str> = .None) {
     s.count += 1
-    s.toast = .Some(Toast { words: words.clone(), bad, undo: undo.clone(), no: s.count })
-    s.order(WAKE, "toast ${s.count}", "", if bad || undo is .Some(_) { 5000 } else { 2800 })
+    s.toast = .Some(Toast { words: words.clone(), bad, undo: undo.clone(), open: open.clone(), no: s.count })
+    s.order(WAKE, "toast ${s.count}", "", if bad || undo is .Some(_) || open is .Some(_) { 5000 } else { 2800 })
 }
 
 /// The open conversation, when the page on top is one.

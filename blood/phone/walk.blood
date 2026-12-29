@@ -15,6 +15,8 @@ pub struct Stop {
 pub struct Walk {
     pub stops: Vec<Stop> = []
     pub at: u64 = 0
+    /// How many pages lay open when it began: one opened from a card lies over it, and Back returns to the card.
+    pub over_pages: u64 = 0
     pub answered: u64 = 0
     pub read: u64 = 0
     /// Past the last one.
@@ -26,7 +28,7 @@ pub struct Walk {
     pub doc: Option<zlo.kit.Doc> = .None
 }
 
-pub fn Phone.walking(s: Phone) -> bool { !s.walk.stops.is_empty() }
+pub fn Phone.walking(s: Phone) -> bool { !s.walk.stops.is_empty() && s.places.len() <= s.walk.over_pages }
 
 /// Where the camera is for the card on top.
 fn Walk.at_place(w: Walk, s: Phone) -> (Option<str>, Option<zlo.mission.model.NodeId>) {
@@ -43,7 +45,7 @@ fn Phone.set_out(mut s: Phone) {
     for t in s.news { stops.push(Stop { key: t.clone(), thread: t.clone(), result: true }) }
     if stops.is_empty() { return }
     s.sheet = .None
-    s.walk = Walk { stops: move stops }
+    s.walk = Walk { stops: move stops, over_pages: s.places.len() }
     s.pane.held = false
     s.arrive()
 }
@@ -64,8 +66,8 @@ fn Phone.walk_to(mut s: Phone, by: i64) {
     if by < 0 {
         if s.walk.over { s.walk.over = false } else if s.walk.at == 0 { s.walk.x.to = 0.0; return } else { s.walk.at -= 1 }
     } else if s.walk.at + 1 >= s.walk.stops.len() { s.walk.over = true } else { s.walk.at += 1 }
-    s.walk.x = zlo.mission.orrery.Glide { x: if by < 0 { -s.w } else { s.w }, v: 0.0, to: 0.0 }
-    s.order(BUZZ, if s.walk.over { "done" } else { "tick" })
+    s.walk.x = zlo.mission.orrery.Glide { x: if by < 0 { -s.wide() } else { s.wide() }, v: 0.0, to: 0.0 }
+    if s.walking() { s.order(BUZZ, if s.walk.over { "done" } else { "tick" }) }
     s.arrive()
 }
 
@@ -118,10 +120,10 @@ fn walk(s: Phone, mut v: ui.View<Msg>, w: Walk) {
         tool(s, mut v, "x", "Back to the garden", zlo.kit.glyphs.CLOSE, p.muted, .Walk(.End), 19.0)
     }
     let x = w.x.x
-    let much = 1.0 - std.f32.min(std.f32.abs(x) / s.w, 1.0) * 0.7
+    let much = 1.0 - std.f32.min(std.f32.abs(x) / s.wide(), 1.0) * 0.7
     v.row("slide", ui.Box { w: .Fill, h: .Fill, justify: if x < 0.0 { .End } else { .Start } }) { mut v =>
         if x > 0.0 { v.spacer("l", fixed(x), fixed(0.0)) }
-        v.col("card", ui.Box { style: v.style(ui.Style { opacity: much }), w: fixed(s.w), h: .Fill }) { mut v =>
+        v.col("card", ui.Box { style: v.style(ui.Style { opacity: much }), w: fixed(s.wide()), h: .Fill }) { mut v =>
             if w.over { walk_end(s, mut v, w) }
             else if w.at < n { if w.stops[w.at].result { walk_result(s, mut v, w, w.stops[w.at].thread) } else { for a in s.asks { if a.item == w.stops[w.at].key { walk_ask(s, mut v, a) } } } }
         }
@@ -142,10 +144,10 @@ fn walk_head(s: Phone, mut v: ui.View<Msg>, home: str, from: str, m: Mark, at: i
 
 fn walk_ask(s: Phone, mut v: ui.View<Msg>, a: Ask) {
     let p = s.l.p
-    let w = s.w - 2.0 * GUTTER
+    let w = s.wide() - 2.0 * GUTTER
     v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: pad(GUTTER, 2.0, GUTTER, 12.0) }) { mut v =>
         walk_head(s, mut v, a.home, a.from, if a.stopped { .Stopped } else { .Asks }, a.at)
-        words(s, mut v, "t", a.title, set(23.0, 30.0, p.text, zlo.kit.SANS_TITLE), w)
+        words(s, mut v, "t", a.title, if a.title.len() > 90 { set(19.0, 26.0, p.text, zlo.kit.SANS_LEAD) } else { set(23.0, 30.0, p.text, zlo.kit.SANS_TITLE) }, w)
         if !a.why.is_empty() { words(s, mut v, "why", a.why, set(16.0, 24.0, p.muted), w) }
         if !a.exactly.is_empty() { exactly(s, mut v, a.item, a.exactly, w) }
         if !a.change.is_empty() { exactly(s, mut v, "${a.item}-change", a.change, w, true) }
@@ -165,7 +167,7 @@ fn walk_ask(s: Phone, mut v: ui.View<Msg>, a: Ask) {
 
 fn walk_result(s: Phone, mut v: ui.View<Msg>, w: Walk, thread: str) {
     let p = s.l.p
-    let wide = s.w - 2.0 * GUTTER
+    let wide = s.wide() - 2.0 * GUTTER
     let .Some(r) = s.row_of(thread) else { return }
     let home = s.rows[r].profile_id
     v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: pad(GUTTER, 2.0, GUTTER, 12.0) }) { mut v =>
@@ -206,7 +208,7 @@ fn walk_end(s: Phone, mut v: ui.View<Msg>, w: Walk) {
     let p = s.l.p
     v.col("end", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: pad(GUTTER, 26.0, GUTTER, 10.0 + s.bottom) }) { mut v =>
         let left = s.asks.len()
-        words(s, mut v, "t", if left == 0 { "Nothing waits on you any more." } else { "That was the round." }, set(27.0, 34.0, p.text, zlo.kit.SANS_TITLE), s.w - 2.0 * GUTTER)
+        words(s, mut v, "t", if left == 0 { "Nothing waits on you any more." } else { "That was the round." }, set(27.0, 34.0, p.text, zlo.kit.SANS_TITLE), s.wide() - 2.0 * GUTTER)
         let said: Vec<str> = []
         if w.answered > 0 { said.push("${capital(count(w.answered))} answered") }
         if w.read > 0 { said.push(if said.is_empty() { "${capital(count(w.read))} read" } else { "${count(w.read)} read" }) }

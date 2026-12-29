@@ -8,7 +8,7 @@ fn sheet(s: Phone, mut v: ui.View<Msg>) {
     v.stack("veil", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.rect("dark", ui.Box { style: v.style(ui.Style { bg: .Some(zlo.kit.rgb(if p.light { 0x3a342b } else { 0x000000 }).with_alpha(if p.light { 0.28 } else { 0.5 })), fade_enter: true, fade_exit: true }), w: .Fill, h: .Fill })
         v.on_click(.Close)
-        v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: pad(8.0, s.top + 24.0, 8.0, 8.0 + s.bottom) }) { mut v =>
+        v.col("low", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: pad(8.0 + s.pane_x(), s.top + 24.0, 8.0 + s.pane_x_right(), 8.0 + s.bottom) }) { mut v =>
             let st = v.style(ui.Style { bg: .Some(s.plate(0.55)), border_w: 1.0, border: .Some(s.rim(1.3)), radius: 30.0, clip_children: true, overlay: true, enter_dy: 60.0, fade_enter: true, exit_dy: 60.0, fade_exit: true })
             v.col("sheet", ui.Box { style: st, w: .Fill, h: .Hug, max_h: s.h - s.top - s.bottom - 34.0 }) { mut v =>
                 // A press on the sheet itself is not one on the veil under it.
@@ -91,8 +91,8 @@ fn inner(s: Phone, mut v: ui.View<Msg>, x: Sheet) {
         .Proposal => if s.cue is .Some(.Start { name, prompt, goal, elsewhere, .. }) {
             heading(s, mut v, if name.is_empty() { "Nova suggests this work" } else { "Nova suggests work in $name" }, if elsewhere { "It would run on another computer." } else { "" })
             v.col("what", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v =>
-                words(s, mut v, "p", prompt, set(16.0, 24.0, p.text), s.w - 2.0 * GUTTER)
-                if goal is .Some(g) && !g.is_empty() { words(s, mut v, "g", "Done when: $g", set(14.0, 21.0, p.muted), s.w - 2.0 * GUTTER) }
+                words(s, mut v, "p", prompt, set(16.0, 24.0, p.text), s.wide() - 2.0 * GUTTER)
+                if goal is .Some(g) && !g.is_empty() { words(s, mut v, "g", "Done when: $g", set(14.0, 21.0, p.muted), s.wide() - 2.0 * GUTTER) }
             }
             pair(s, mut v) { mut v => push(s, mut v, "no", "Not now", .Plain, true, .Decline); push(s, mut v, "yes", "Start it", .Strong, true, .Accept) }
         }
@@ -161,7 +161,7 @@ fn whom(s: Phone, mut v: ui.View<Msg>) {
     if s.begin.profile != NOVA { all.push(NOVA.clone()) }
     if s.kept.profile != "" && !all.contains(s.kept.profile) && s.profiles.any({ f => f.profile_id == s.kept.profile }) { all.push(s.kept.profile.clone()) }
     for f in s.profiles { if !all.contains(f.profile_id) { all.push(f.profile_id.clone()) } }
-    let across = std.num.max<u64>(((s.w - 48.0) / 68.0).to_u64(), 4)
+    let across = std.num.max<u64>(((s.wide() - 48.0) / 68.0).to_u64(), 4)
     let n = if s.begin.all || all.len() <= across { all.len() } else { across - 1 }
     let places = if n < all.len() { n + 1 } else { n }
     v.col("whom", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
@@ -249,7 +249,7 @@ fn inspect(s: Phone, mut v: ui.View<Msg>, c: Talk) {
                 for i in 0..q.items.len() {
                     let m = q.items[i]
                     v.col_at("q", i, ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, 10.0, 6.0, 0.0) }) { mut v =>
-                        words(s, mut v, "t", m.text, set(15.0, 22.0, p.text), s.w - GUTTER - 26.0, 4)
+                        words(s, mut v, "t", m.text, set(15.0, 22.0, p.text), s.wide() - GUTTER - 26.0, 4)
                         if m.is_sending() { zlo.kit.line(mut v, s.l, "s", "Sending…", set(13.0, 30.0, p.muted)) }
                         else {
                             v.row("do", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>

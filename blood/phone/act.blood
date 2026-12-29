@@ -282,6 +282,10 @@ pub fn Phone.on(mut s: Phone, move msg: Msg) {
         .Tap => { s.tapped(s.down[0], s.down[1]) }
         .Rest { to } => s.settle_pane(to)
         .Walk(what) => s.walks(what)
+        .WalkAt { item } => {
+            s.set_out()
+            if s.walk.stops.find_index({ x => x.key == item }) is .Some(i) { s.walk.at = i; s.arrive() }
+        }
         .Shelf { to } => { s.shelf = to; s.home.feed.to_start(); if to is .Settled && s.map is .Some(_) && s.ledger.len() == 0 { s.ask(.Ledger { profile: .None, query: .None, cursor: .None }) }; s.refresh(); s.home.feed.to_start() }
         .Back => s.back()
         .Close => { s.sheet = .None; s.order(HIDE_KEYS) }

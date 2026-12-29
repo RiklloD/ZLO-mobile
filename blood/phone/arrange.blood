@@ -283,7 +283,7 @@ pub fn Phone.arrange(mut s: Phone) {
                 if s.hidden.contains(a.source_ref) { continue }
                 if !halt { s.waits += 1 }
                 s.asks.push(s.ask_of(a))
-                asks.push(.Ask { key: "ask:${a.source_ref}", ask: s.ask_of(a) })
+                asks.push(.Ask { key: "ask:${a.source_ref}", ask: s.ask_of(a), whole: asks.is_empty() })
             }
         }
     }

@@ -6,7 +6,15 @@ namespace zlo.mission.orrery
 pub fn Rig.is_moving(r: Rig) -> bool { r.moves }
 /// Nothing but light and turning planets moves.
 pub fn Rig.is_ambling(r: Rig) -> bool { r.ambles }
-pub fn Rig.depth_now(r: Rig) -> f32 { r.depth.x }
+/// The camera is on its way between the garden and a planet, or from one planet to the next.
+pub fn Rig.is_diving(r: Rig) -> bool {
+    if std.f32.abs(r.depth.to - r.depth.x) > 0.03 { return true }
+    r.depth.x > 0.5 && std.f32.hypot(r.anchor[0].to - r.anchor[0].x, r.anchor[2].to - r.anchor[2].x) > 6.0
+}
+
+/// Tips the camera over the garden by `up` more, for a stage that is taller than wide: its rings open and the planets
+/// stand clear of each other. At a planet it stands as it does on the desktop.
+pub fn Rig.stand(mut r: Rig, up: f32) { if r.loose is .None { r.tilt.to = if r.depth.to > 0.5 { 0.0 } else { up } } }
 
 /// A body by itself as it looks from close by, `side` points square and cut to a disc by whoever shows it.
 fn Scene.alone(mut s: Scene, bodies: Vec<Body>, at: [f32; 3], r: f32, lantern: f32, light: bool, ground: [f32; 3], side: f32) {

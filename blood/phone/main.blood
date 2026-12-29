@@ -130,7 +130,7 @@ fn external(mut m: Held, handle: u64, ev: ui.engine.HostEvent, data: [u8]) needs
     } else if ev.a == LIGHT { m.app.dress(std.bytes.load_u32_le(data, 8) == 1) }
     else if ev.a == AWAKE && std.text.from_utf8_lossy(data[HEAD..]) == "rest ${m.press}" {
         if m.down is .Some((x, y)) {
-            if y < m.app.pane.y.x { if m.app.rested(x, y) { ui.android.cancel(mut m.surface.inner.window) } }
+            if m.app.on_garden(x, y) { if m.app.rested(x, y) { ui.android.cancel(mut m.surface.inner.window) } }
             else if under(mut m, y) is .Some(i) { if m.app.held(i) { ui.android.cancel(mut m.surface.inner.window) } }
         }
     } else { m.app.arrived(ev.a, data, ev.t_ns) }

@@ -12,15 +12,18 @@ fn talk(s: Phone, mut v: ui.View<Msg>, c: Talk) {
     }
     if c.pieces.is_empty() {
         v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center, pad: ui.Insets.xy(GUTTER + 12.0, 0.0) }) { mut v =>
-            words(s, mut v, "none", if !c.why.is_empty() { c.why } else if c.fresh { if c.nova { "Ask for anything. Nova sees the whole garden." } else { "No messages yet" } } else { "Loading…" }, set(15.0, 22.0, p.muted), s.w - 2.0 * GUTTER - 24.0)
+            words(s, mut v, "none", if !c.why.is_empty() { c.why } else if c.fresh { if c.nova { "Ask for anything. Nova sees the whole garden." } else { "No messages yet" } } else { "Loading…" }, set(15.0, 22.0, p.muted), s.wide() - 2.0 * GUTTER - 24.0)
             if !c.why.is_empty() { push(s, mut v, "again", "Try again", .Plain, false, .Again, zlo.kit.glyphs.REFRESH_CW) }
         }
     } else {
-        zlo.kit.feed(mut v, "list", c.feed) { mut v, i =>
-            if i >= c.pieces.len() { return }
-            if s.stamp_talk(c, i) is .Some(rev) { v.col_rev("m", rev, ui.Box { w: .Fill, h: .Hug }) { mut v => piece(s, mut v, c, i) } } else { piece(s, mut v, c, i) }
+        v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            zlo.kit.feed(mut v, "rows", c.feed) { mut v, i =>
+                if i >= c.pieces.len() { return }
+                if s.stamp_talk(c, i) is .Some(rev) { v.col_rev("m", rev, ui.Box { w: .Fill, h: .Hug }) { mut v => piece(s, mut v, c, i) } } else { piece(s, mut v, c, i) }
+            }
+            v.on_input { move e => if e.kind is .Wheel { dx, dy, .. } { .Send(Msg.Turn { dx, dy }) } else { .Pass } }
+            ends(s, mut v, c.feed)
         }
-        v.on_input { move e => if e.kind is .Wheel { dx, dy, .. } { .Send(Msg.Turn { dx, dy }) } else { .Pass } }
     }
     foot(s, mut v, c)
 }
@@ -33,7 +36,7 @@ fn Phone.doc_look(s: Phone, w: f32) -> zlo.kit.DocLook {
 fn piece(s: Phone, mut v: ui.View<Msg>, c: Talk, i: u64) {
     let b = c.pieces[i]
     v.col("in", ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, if i == 0 { 16.0 } else { gap(c, i) }, GUTTER, if i + 1 == c.pieces.len() { 14.0 } else { 0.0 }) }) { mut v =>
-        if b.work { work_row(s, mut v, c, b, s.w - 2.0 * GUTTER) } else { row(s, mut v, c, c.list.rows[b.from], s.w - 2.0 * GUTTER) }
+        if b.work { work_row(s, mut v, c, b, s.wide() - 2.0 * GUTTER) } else { row(s, mut v, c, c.list.rows[b.from], s.wide() - 2.0 * GUTTER) }
     }
 }
 
@@ -288,7 +291,7 @@ fn option(s: Phone, mut v: ui.View<Msg>, i: u64, label: str, detail: str, best: 
 /// The model a conversation runs on, in a pill that opens the picker.
 fn model_pill(s: Phone, mut v: ui.View<Msg>, thread: str, provider: str, model: str, effort: str) {
     let p = s.l.p
-    v.row("model", ui.Box { style: v.style(ui.Style { bg: .Some(p.text.with_alpha(0.09)), pressed_bg: .Some(p.text.with_alpha(0.18)), radius: 17.0, press_scale: 0.96 }), w: .Hug, h: fixed(s.l.rem(34.0)), max_w: s.w * 0.55, gap: 7.0, align: .Center, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
+    v.row("model", ui.Box { style: v.style(ui.Style { bg: .Some(p.text.with_alpha(0.09)), pressed_bg: .Some(p.text.with_alpha(0.18)), radius: 17.0, press_scale: 0.96 }), w: .Hug, h: fixed(s.l.rem(34.0)), max_w: s.wide() * 0.55, gap: 7.0, align: .Center, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
         v.on_click(.Show { sheet: .Models { thread: thread.clone() } })
         if !provider.is_empty() { logo(s, mut v, "l", provider, 14.0) }
         zlo.kit.line(mut v, s.l, "m", if model.is_empty() { "Model" } else { model_name(model) }, set(13.0, 18.0, p.text, zlo.kit.SANS_MEDIUM))
@@ -325,7 +328,7 @@ fn files(s: Phone, mut v: ui.View<Msg>, all: Vec<File>) {
 fn foot(s: Phone, mut v: ui.View<Msg>, c: Talk) {
     let p = s.l.p
     let busy = c.t.is_running() || (if c.around.queue is .Some(q) { q.running } else { false })
-    let w = s.w - 48.0
+    let w = s.wide() - 48.0
     v.col("foot", ui.Box { w: .Fill, h: .Hug, gap: 7.0, pad: pad(10.0, 4.0, 10.0, 8.0 + s.bottom) }) { mut v =>
         if s.cue is .Some(cue) && !(cue is .Start { .. }) {
             match cue {

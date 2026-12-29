@@ -14,6 +14,9 @@ pub struct Pane {
     /// The next step lands it.
     pub snap: bool = true
     last_ns: u64 = 0
+    /// Which page lies on it, and how far that has come: a new one comes up softly.
+    page: u64 = 0
+    turn: zlo.mission.orrery.Glide = zlo.mission.orrery.Glide { x: 1.0, v: 0.0, to: 1.0 }
 }
 
 /// The line at the foot, with the room round it.
@@ -22,8 +25,22 @@ const LINE_ROOM: f32 = 68.0
 /// The sheet's own top: the grip.
 const GRIP_H: f32 = 20.0
 
+/// On a screen that is wider than tall the sheet stands beside the garden, all of its height, and does not move.
+pub fn Phone.is_aside(s: Phone) -> bool { s.w > s.h * 1.05 || s.w > 780.0 }
+/// How wide the sheet and everything on it is, and where it begins.
+pub fn Phone.wide(s: Phone) -> f32 { if s.is_aside() { std.f32.round(std.num.clamp<f32>(s.w * 0.45, 340.0, 480.0)) } else { s.w } }
+fn Phone.pane_x(s: Phone) -> f32 { if s.is_aside() { s.w - s.wide() - 8.0 } else { 0.0 } }
+/// What the sheet leaves at the right of itself, and what it takes from there on.
+fn Phone.pane_x_right(s: Phone) -> f32 { if s.is_aside() { 8.0 } else { 0.0 } }
+fn Phone.pane_right(s: Phone) -> f32 { if s.is_aside() { s.wide() + 8.0 } else { 0.0 } }
+/// Whether a point is on the garden, not on what lies over it.
+pub fn Phone.on_garden(s: Phone, x: f32, y: f32) -> bool { if s.is_aside() { x < s.pane_x() } else { y < s.pane.y.x } }
+/// How far down the garden is seen past the sheet.
+fn Phone.clear_to(s: Phone) -> f32 { if s.is_aside() { s.h } else { s.pane.y.x } }
+
 /// A conversation keeps a strip of the garden over it, and has no other rest.
 pub fn Phone.is_slim(s: Phone) -> bool {
+    if s.is_aside() { return false }
     if s.walking() || s.places.is_empty() { return false }
     s.places[s.places.len() - 1] is .Talk { .. }
 }
@@ -40,12 +57,13 @@ pub fn Phone.rest_y(s: Phone, r: Rest) -> f32 {
     match r {
         .Full => full
         .Mid => std.f32.max(std.f32.round(s.h * 0.45), full + 60.0)
-        .Low => std.f32.max(s.h - s.bottom - LINE_ROOM - GRIP_H - s.l.rem(66.0), full + 60.0)
+        .Low => std.f32.max(s.h - s.bottom - LINE_ROOM - GRIP_H - s.l.rem(82.0), full + 60.0)
     }
 }
 
 /// Where the sheet belongs now.
 pub fn Phone.pane_to(s: Phone) -> f32 {
+    if s.is_aside() { return s.top + 8.0 }
     if s.link is .Unpaired && s.places.is_empty() { return if s.typing { s.top + 30.0 } else { std.f32.round(s.h * 0.40) } }
     if s.walking() { return if s.typing { s.top + 30.0 } else { std.f32.round(s.h * 0.36) } }
     if s.is_slim() {
@@ -62,12 +80,21 @@ pub fn Phone.pane_step(mut s: Phone, now_ns: u64) -> bool {
     let dt: f32 = 1.0 / 120.0
     if s.pane.last_ns > 0 && now_ns > s.pane.last_ns { let gone = (now_ns - s.pane.last_ns).to_f32() / 1_000_000_000.0; if gone < 0.1 { dt = gone } }
     s.pane.last_ns = now_ns
-    let slides = s.card_step(dt)
+    let page = s.page_no()
+    if page != s.pane.page { s.pane.page = page; s.pane.turn = zlo.mission.orrery.Glide { x: if s.l.reduced { 1.0 } else { 0.0 }, v: 0.0, to: 1.0 } }
+    let turns = s.pane.turn.step(dt, 0.26, 0.01)
+    let slides = s.card_step(dt) || turns
     if s.pane.held { return slides }
     s.pane.y.to = s.pane_to()
     if s.pane.snap || s.l.reduced { s.pane.snap = false; s.pane.y.snap(); return slides }
     // From one end to the other it takes a little longer than a short way.
     s.pane.y.step(dt, 0.42, 0.25) || slides
+}
+
+fn Phone.page_no(s: Phone) -> u64 {
+    if s.walking() { return 1 }
+    if s.places.is_empty() { return if s.link is .Unpaired { 2 } else { 3 } }
+    match s.places[s.places.len() - 1] { .Profile { id } => id.hash(), .Talk { no } => no + 100, .Diff { title } => title.hash(), .Search => 4, .Computers => 5, .Devices => 6, .Alerts => 7, .Pairing => 8 }
 }
 
 /// Steps the walk's card to its place. True while it moves.
@@ -86,6 +113,7 @@ pub fn Phone.settle_pane(mut s: Phone, to: Rest) {
 
 /// A finger moved it by `dy`; past its ends it gives less and less.
 pub fn Phone.drag_pane(mut s: Phone, dy: f32) {
+    if s.is_aside() { return }
     if !s.pane.held { s.pane.held = true; s.pane.y.v = 0.0 }
     let (lo, hi) = if s.is_slim() || s.is_tall() || s.walking() { (s.pane_to(), s.h) } else { (s.rest_y(.Full), s.rest_y(.Low)) }
     let by = if s.pane.y.x + dy < lo && dy < 0.0 || s.pane.y.x + dy > hi && dy > 0.0 { dy * 0.28 } else { dy }
@@ -97,6 +125,7 @@ pub fn Phone.drag_pane(mut s: Phone, dy: f32) {
 /// garden goes away.
 pub fn Phone.drop_pane(mut s: Phone, v: f32) {
     s.pane.held = false
+    if s.is_aside() { return }
     s.pane.y.v = v
     let aim = s.pane.y.x + v * 0.16
     if s.walking() { if aim > s.pane_to() + 150.0 { s.on(.Walk(.End)) }; return }
@@ -107,7 +136,7 @@ pub fn Phone.drop_pane(mut s: Phone, v: f32) {
 }
 
 /// The sheet may still go up: its list waits until it is all the way there.
-pub fn Phone.may_rise(s: Phone) -> bool { !s.is_slim() && !s.is_tall() && !s.walking() && s.pane.y.x > s.rest_y(.Full) + 0.5 }
+pub fn Phone.may_rise(s: Phone) -> bool { !s.is_aside() && !s.is_slim() && !s.is_tall() && !s.walking() && s.pane.y.x > s.rest_y(.Full) + 0.5 }
 
 /// The smoke in the glass: what is behind it is light and colour only.
 pub fn Phone.smoke(s: Phone) -> ui.Color { if s.l.p.light { zlo.kit.rgb(0xf6f4ee) } else { zlo.kit.rgb(0x151310) } }

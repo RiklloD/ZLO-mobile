@@ -60,7 +60,8 @@ priv fn Phone.begun(mut s: Phone, light: bool, body: [u8]) {
     s.kept = std.json.decode<Kept>(lines[2].clone()) ?? Kept {}
     s.started = true
     // It opens on the garden, whatever was read last.
-    s.pane.rest = if s.kept.rest is .Full { .Mid } else { s.kept.rest }
+    if s.kept.rest is .Full { s.kept.rest = .Mid }
+    s.pane.rest = s.kept.rest
     s.pane.snap = true
     s.dress(light)
     s.refresh()
@@ -353,8 +354,7 @@ pub fn Phone.finished(mut s: Phone, move d: Done) {
                     s.garden.rig.spark(ask.profile)
                     s.begin = Begin {}; s.write("start", ""); s.write("goal", ""); s.sheet = .None
                     s.order(HIDE_KEYS); s.order(BUZZ, "done")
-                    s.tell("${s.name_of(ask.profile)} is on it")
-                    if s.toast is .Some(t) { s.toast = .Some(Toast { words: t.words.clone(), open: .Some(id), no: t.no }) }
+                    s.tell("${s.name_of(ask.profile)} is on it", false, .None, .Some(id))
                     s.read_home()
                 }
                 .Confirm { .. } => { s.cue = .None; s.sheet = .None; s.tell("It is starting on it"); s.read_home() }

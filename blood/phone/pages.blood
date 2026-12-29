@@ -3,7 +3,7 @@
 namespace zlo.phone
 
 /// The nodes `main` looks up after a layout.
-pub fn list_id() -> ui.Id { ui.key("root").child("pane").child("in").child("page").child("list") }
+pub fn list_id() -> ui.Id { ui.key("root").child("pane").child("in").child("page").child("turn").child("list").child("rows") }
 
 impl ui.App<Msg> for Phone {
     fn draw(s: Self, mut v: ui.View<Msg>) {
@@ -37,7 +37,7 @@ fn lens(s: Phone, mut v: ui.View<Msg>, key: str, name: str, glyph: str, move msg
 fn over(s: Phone, mut v: ui.View<Msg>) {
     if s.link is .Unpaired || s.walking() || s.is_slim() || s.is_tall() || s.garden.rig.hushed() { return }
     let p = s.l.p
-    v.row("over", ui.Box { w: .Fill, h: fixed(s.top + 50.0), align: .Center, pad: pad(10.0, s.top, 10.0, 0.0) }) { mut v =>
+    v.row("over", ui.Box { w: .Fill, h: fixed(s.top + 50.0), align: .Center, pad: pad(10.0, s.top, 10.0 + s.pane_right(), 0.0) }) { mut v =>
         if !s.places.is_empty() { lens(s, mut v, "back", "Back to the garden", zlo.kit.glyphs.ARROW_LEFT, .Back); v.space(); return }
         v.row("host", ui.Box { style: v.style(press(s, 20.0)), w: .Hug, h: fixed(44.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             v.on_click(.Go { place: .Computers })
@@ -53,17 +53,19 @@ fn over(s: Phone, mut v: ui.View<Msg>) {
 
 fn pane(s: Phone, mut v: ui.View<Msg>) {
     let y = std.f32.round(s.pane.y.x * s.garden.dense) / s.garden.dense
-    let h = s.h - y
+    let h = s.h - y - if s.is_aside() { 8.0 } else { 0.0 }
     if h < 2.0 { return }
-    v.col("pane", ui.Box { w: .Fill, h: .Fill, pad: pad(0.0, y, 0.0, 0.0) }) { mut v =>
-        v.stack("in", ui.Box { w: .Fill, h: fixed(h) }) { mut v =>
-            glass(s, mut v, s.w, h, 28.0, false, if s.is_slim() || s.is_tall() { 0.86 } else { 0.66 })
+    v.col("pane", ui.Box { w: .Fill, h: .Fill, pad: pad(s.pane_x(), y, 0.0, 0.0) }) { mut v =>
+        v.stack("in", ui.Box { w: fixed(s.wide()), h: fixed(h) }) { mut v =>
+            glass(s, mut v, s.wide(), h, 28.0, s.is_aside(), if s.is_slim() || s.is_tall() { 0.86 } else { 0.66 })
             v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 // A press beside everything else on the glass is not one on the garden under it.
                 v.on_click(.Quiet)
                 v.row("grip", ui.Box { w: .Fill, h: fixed(GRIP_H), align: .Center, justify: .Center }) { mut v => v.rect("g", ui.Box { style: v.style(ui.Style { bg: .Some(s.l.p.text.with_alpha(0.22)), radius: 2.0 }), w: fixed(38.0), h: fixed(4.0) }) }
                 v.decorative()
-                page(s, mut v)
+                let t = s.pane.turn.x
+                let soft = v.style(ui.Style { opacity: std.num.clamp<f32>(t, 0.02, 1.0) })
+                v.col("turn", ui.Box { style: soft, w: .Fill, h: .Fill, pad: pad(0.0, std.f32.max(1.0 - t, 0.0) * 10.0, 0.0, 0.0) }) { mut v => page(s, mut v) }
             }
         }
     }
@@ -99,8 +101,8 @@ fn the_line(s: Phone, mut v: ui.View<Msg>) {
     let (at, _) = s.where_at()
     let to = at ?? NOVA
     let name = s.name_of(to)
-    v.col("line", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: pad(12.0, 0.0, 12.0, s.bottom + 8.0) }) { mut v =>
-        let w = s.w - 24.0
+    v.col("line", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: pad(12.0 + s.pane_x(), 0.0, 12.0 + s.pane_x_right(), s.bottom + 8.0) }) { mut v =>
+        let w = s.wide() - 24.0
         v.stack("in", ui.Box { w: .Fill, h: fixed(LINE_H) }) { mut v =>
             v.rect("plate", ui.Box { style: v.style(ui.Style { bg: .Some(s.plate(1.5)), border_w: 1.0, border: .Some(s.rim(1.2)), radius: LINE_H / 2.0 }), w: fixed(w), h: fixed(LINE_H) })
             v.row("r", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
@@ -120,16 +122,29 @@ fn the_line(s: Phone, mut v: ui.View<Msg>) {
 
 /// Any list of the app: only the rows near the window are drawn.
 fn rows(s: Phone, mut v: ui.View<Msg>, l: List) {
-    zlo.kit.feed(mut v, "list", l.feed) { mut v, i =>
-        if i >= l.items.len() { return }
-        if s.stamp(l, i) is .Some(rev) { v.col_rev("m", rev, ui.Box { w: .Fill, h: .Hug }) { mut v => item(s, mut v, l.items[i]) } } else { item(s, mut v, l.items[i]) }
+    v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        zlo.kit.feed(mut v, "rows", l.feed) { mut v, i =>
+            if i >= l.items.len() { return }
+            if s.stamp(l, i) is .Some(rev) { v.col_rev("m", rev, ui.Box { w: .Fill, h: .Hug }) { mut v => item(s, mut v, l.items[i]) } } else { item(s, mut v, l.items[i]) }
+        }
+        v.on_input { move e => if e.kind is .Wheel { dx, dy, .. } { .Send(Msg.Turn { dx, dy }) } else { .Pass } }
+        ends(s, mut v, l.feed)
     }
-    v.on_input { move e => if e.kind is .Wheel { dx, dy, .. } { .Send(Msg.Turn { dx, dy }) } else { .Pass } }
+}
+
+/// The rows leave softly into the glass where the list goes on.
+fn ends(s: Phone, mut v: ui.View<Msg>, f: zlo.kit.Feed) {
+    let (row, within) = f.top()
+    let up = if row > 0 { 1.0 } else { std.num.clamp<f32>(within / 24.0, 0.0, 1.0) }
+    let down = std.num.clamp<f32>(f.below() / 24.0, 0.0, 1.0)
+    let ink = s.pane_ink()
+    if up > 0.01 { v.rect("up", ui.Box { style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: ink.with_alpha(0.94 * up), to: ink.with_alpha(0.0), vertical: true }) }), w: .Fill, h: fixed(22.0) }); v.decorative() }
+    if down > 0.01 { v.col("down", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v => v.rect("g", ui.Box { style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: ink.with_alpha(0.0), to: ink.with_alpha(0.96 * down), vertical: true }) }), w: .Fill, h: fixed(30.0) }) }; v.decorative() }
 }
 
 fn item(s: Phone, mut v: ui.View<Msg>, it: Item) {
     let p = s.l.p
-    let w = s.w - 2.0 * GUTTER
+    let w = s.wide() - 2.0 * GUTTER
     match it {
         .Day { .. } => day_row(s, mut v)
         .Shelves { .. } => shelves(s, mut v)
@@ -139,7 +154,7 @@ fn item(s: Phone, mut v: ui.View<Msg>, it: Item) {
             if count > 0 { zlo.kit.line(mut v, s.l, "n", "$count", set(14.0, 20.0, p.faint)) }
         }
         .Near { words, .. } => v.row("near", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center, pad: pad(GUTTER, 6.0, GUTTER, 2.0) }) { mut v => zlo.kit.icon(mut v, "i", zlo.kit.glyphs.CALENDAR, 16.0, p.muted); zlo.kit.line_fill(mut v, s.l, "t", words, set(14.0, 20.0, p.muted)) }
-        .Ask { ask, .. } => decision(s, mut v, ask)
+        .Ask { ask, whole, .. } => if whole { decision(s, mut v, ask) } else { waiting(s, mut v, ask) }
         .Card { card, .. } => card_row(s, mut v, card)
         .Note { words, .. } => v.row("note", ui.Box { w: .Fill, h: .Hug, pad: pad(GUTTER, 18.0, GUTTER, 18.0) }) { mut v => zlo.kit.para(mut v, s.l, "t", words, set(16.0, 24.0, p.muted)) }
         .More { words, say, .. } => line(s, mut v, "more", "", words, p.text, say.clone())
@@ -208,7 +223,7 @@ fn item(s: Phone, mut v: ui.View<Msg>, it: Item) {
             let fill = match tone { .Good => s.plus().with_alpha(0.13), .Bad => s.minus().with_alpha(0.13), _ => ui.Color.clear() }
             v.row("d", ui.Box { style: v.style(ui.Style { bg: .Some(fill) }), w: .Fill, h: .Hug, gap: 8.0, pad: pad(4.0, 0.0, 8.0, 0.0) }) { mut v =>
                 zlo.kit.line(mut v, s.l, "n", if no == 0 { "" } else { "$no" }, zlo.kit.Type { ..set(10.0, 17.0, p.faint, zlo.kit.MONO) })
-                words_mono(s, mut v, words, if tone is .Quiet { p.faint } else { p.text }, s.w - 48.0)
+                words_mono(s, mut v, words, if tone is .Quiet { p.faint } else { p.text }, s.wide() - 48.0)
             }
         }
     }
@@ -276,7 +291,7 @@ fn card_row(s: Phone, mut v: ui.View<Msg>, c: Card) {
         }
         v.row("slide", ui.Box { w: .Fill, h: .Hug, justify: if x < 0.0 { .End } else { .Start } }) { mut v =>
             if x > 0.0 { v.spacer("l", fixed(x), fixed(0.0)) }
-            v.col("in", ui.Box { w: fixed(s.w), h: .Hug }) { mut v => card_body(s, mut v, c) }
+            v.col("in", ui.Box { w: fixed(s.wide()), h: .Hug }) { mut v => card_body(s, mut v, c) }
             if x < 0.0 { v.spacer("r", fixed(away), fixed(0.0)) }
         }
     }
@@ -311,7 +326,7 @@ fn card_body(s: Phone, mut v: ui.View<Msg>, c: Card) {
                 if c.pinned { v.col("pin", ui.Box { w: .Hug, h: .Hug, pad: pad(0.0, 4.0, 0.0, 0.0) }) { mut v => zlo.kit.icon(mut v, "i", zlo.kit.glyphs.PIN, 13.0, p.faint) } }
                 if !c.past { zlo.kit.line(mut v, s.l, "when", if c.runs { running(s.now - c.at) } else { short(s.now - c.at) }, set(13.0, 22.0, p.faint)) }
             }
-            if !c.line.is_empty() { words(s, mut v, "line", c.line, set(14.0, 20.0, if c.mark is .Hangs { s.mark_ink(.Hangs) } else { s.tone(c.tone) }), s.w - 14.0 - 46.0 - 12.0 - if c.past { 52.0 } else { GUTTER }, 2) }
+            if !c.line.is_empty() { words(s, mut v, "line", c.line, set(14.0, 20.0, if c.mark is .Hangs { s.mark_ink(.Hangs) } else { s.tone(c.tone) }), s.wide() - 14.0 - 46.0 - 12.0 - if c.past { 52.0 } else { GUTTER }, 2) }
             if !c.from.is_empty() || !c.logos.is_empty() || c.added + c.removed > 0 || !c.subs.is_empty() || c.far is .Some(_) {
                 v.row("from", ui.Box { w: .Fill, h: .Hug, min_h: 20.0, gap: 7.0, align: .Center }) { mut v =>
                     if !c.from.is_empty() { zlo.kit.line(mut v, s.l, "f", c.from, set(13.0, 18.0, p.faint)) }
@@ -378,7 +393,7 @@ fn exactly(s: Phone, mut v: ui.View<Msg>, key: str, text: str, w: f32, diff: boo
 /// Something that waits, on a plate of its own: what it is, all there is to know, and the answers.
 fn decision(s: Phone, mut v: ui.View<Msg>, a: Ask) {
     let p = s.l.p
-    let w = s.w - 24.0 - 32.0
+    let w = s.wide() - 24.0 - 32.0
     v.col("out", ui.Box { w: .Fill, h: .Hug, pad: pad(12.0, 4.0, 12.0, 6.0) }) { mut v =>
         let st = v.style(ui.Style { bg: .Some(p.text.with_alpha(if p.light { 0.028 } else { 0.055 })), pressed_bg: .Some(p.text.with_alpha(0.09)), border_w: 1.0, border: .Some(s.rim(if p.light { 0.7 } else { 1.0 })), radius: 22.0 })
         v.col("ask", ui.Box { style: st, w: .Fill, h: .Hug, gap: 10.0, pad: pad(16.0, 14.0, 16.0, 14.0) }) { mut v =>
@@ -399,6 +414,27 @@ fn decision(s: Phone, mut v: ui.View<Msg>, a: Ask) {
                 v.row("answers", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v => for c in a.choices { push(s, mut v, c.id, c.label, .Plain, true, .Decide { item: a.item.clone(), choice: c.id.clone() }) } }
             }
             if !a.elsewhere.is_empty() { zlo.kit.para(mut v, s.l, "else", a.elsewhere, set(14.0, 20.0, p.muted)) }
+        }
+    }
+}
+
+/// Something else that waits, in short: a press takes the person to its card.
+fn waiting(s: Phone, mut v: ui.View<Msg>, a: Ask) {
+    let p = s.l.p
+    v.row("row", ui.Box { style: v.style(press(s, 0.0)), w: .Fill, h: .Hug, gap: 12.0, pad: pad(14.0, 9.0, GUTTER, 9.0) }) { mut v =>
+        v.on_click(.WalkAt { item: a.item.clone() })
+        v.stack("lead", ui.Box.fixed(46.0, 46.0)) { mut v =>
+            v.row("f", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => face(s, mut v, "p", a.home, a.from, 40.0) }
+            v.row("m", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End }) { mut v =>
+                v.row("cut", ui.Box { style: v.style(ui.Style { bg: .Some(s.pane_ink()), corners: .Circle }), w: fixed(20.0), h: fixed(20.0), align: .Center, justify: .Center }) { mut v => mark(s, mut v, if a.stopped { .Stopped } else { .Asks }, 16.0) }
+            }
+        }
+        v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.row("first", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                zlo.kit.para(mut v, s.l, "t", a.title, set(16.0, 22.0, p.text, zlo.kit.SANS_SEMIBOLD))
+                zlo.kit.line(mut v, s.l, "when", short(s.now - a.at), set(13.0, 22.0, p.faint))
+            }
+            zlo.kit.line_fill(mut v, s.l, "from", a.from, set(14.0, 20.0, p.muted))
         }
     }
 }
@@ -544,7 +580,7 @@ fn pairing(s: Phone, mut v: ui.View<Msg>) {
 fn toast(s: Phone, mut v: ui.View<Msg>) {
     let .Some(t) = s.toast else { return }
     let p = s.l.p
-    v.col("toast", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: pad(12.0, 0.0, 12.0, s.bottom + if s.walking() { 130.0 } else if s.talk() is .Some(_) { 112.0 } else { LINE_ROOM + 2.0 }) }) { mut v =>
+    v.col("toast", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: pad(12.0 + s.pane_x(), 0.0, 12.0 + s.pane_x_right(), s.bottom + if s.walking() { 130.0 } else if s.talk() is .Some(_) { 112.0 } else { LINE_ROOM + 2.0 }) }) { mut v =>
         let st = v.style(ui.Style { bg: .Some(s.plate(2.0)), border_w: 1.0, border: .Some(s.rim(1.6)), radius: 24.0, overlay: true, fade_enter: true, enter_dy: 14.0, fade_exit: true, exit_dy: 14.0 })
         v.row("t", ui.Box { style: st, w: .Fill, h: .Hug, min_h: 50.0, gap: 10.0, align: .Center, pad: pad(18.0, 4.0, 8.0, 4.0) }) { mut v =>
             v.on_click(.Quiet)

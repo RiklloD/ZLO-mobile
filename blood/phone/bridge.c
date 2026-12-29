@@ -17,6 +17,16 @@ static jlong work(JNIEnv *env, jclass cls, jlong job) {
     return (jlong)zlo_phone_work((uint64_t)job);
 }
 
+// Where the garden's compiled shader is kept between two starts; told before the first frame.
+extern void blood_android_scene_cache(const char *path);
+static void keep(JNIEnv *env, jclass cls, jstring path) {
+    (void)cls;
+    const char *p = (*env)->GetStringUTFChars(env, path, NULL);
+    if (!p) return;
+    blood_android_scene_cache(p);
+    (*env)->ReleaseStringUTFChars(env, path, p);
+}
+
 int32_t zlo_phone_register(uint64_t java_vm) {
     vm = (JavaVM *)(uintptr_t)java_vm;
     JNIEnv *env = NULL;
@@ -26,8 +36,8 @@ int32_t zlo_phone_register(uint64_t java_vm) {
     bridge = (*env)->NewGlobalRef(env, found);
     call = (*env)->GetStaticMethodID(env, bridge, "call", "(IJ[B[B)V");
     ask = (*env)->GetStaticMethodID(env, bridge, "ask", "([B[B[B[B[B[BJ[B)[B");
-    const JNINativeMethod methods[] = {{"work", "(J)J", work}};
-    if (!call || !ask || (*env)->RegisterNatives(env, bridge, methods, 1) != JNI_OK) return JNI_ERR;
+    const JNINativeMethod methods[] = {{"work", "(J)J", work}, {"keep", "(Ljava/lang/String;)V", keep}};
+    if (!call || !ask || (*env)->RegisterNatives(env, bridge, methods, 2) != JNI_OK) return JNI_ERR;
     return JNI_VERSION_1_6;
 }
 

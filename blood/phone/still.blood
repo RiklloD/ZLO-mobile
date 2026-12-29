@@ -31,7 +31,7 @@ fn aged(ms: i64) -> u64 { let m = std.num.max<i64>(ms, 0).to_u64() / 60_000; if 
 
 /// What every row depends on: the light, the letters' size, the page's width, and what it lies on.
 fn Phone.air(s: Phone) -> u64 {
-    mix(mix((if s.l.p.light { 2u64 } else { 1u64 }) + (if s.sheet is .Some(_) { 4 } else { 0 }) + (s.made << 8), std.f32.to_bits(s.w).to_u64()), std.f32.to_bits(s.l.scale).to_u64())
+    mix(mix((if s.l.p.light { 2u64 } else { 1u64 }) + (if s.sheet is .Some(_) { 4 } else { 0 }) + (s.made << 8), std.f32.to_bits(s.wide()).to_u64()), std.f32.to_bits(s.l.scale).to_u64())
 }
 
 /// The stamp of row `i`; none for one that is built each time, as it holds a field or is being pushed.

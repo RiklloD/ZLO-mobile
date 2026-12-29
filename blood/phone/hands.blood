@@ -41,15 +41,16 @@ fn Phone.pushes(s: Phone, i: u64) -> str {
 }
 
 /// Whose a drag is that begins at `x`, `y` and goes sideways or not.
-fn owner_of(mut m: Held, y: f32, side: bool) -> Owner {
+fn owner_of(mut m: Held, x: f32, y: f32, side: bool) -> Owner {
     if m.app.sheet is .Some(_) || !m.app.started { return .Engine }
     let top = m.app.pane.y.x
     if m.app.walking() {
+        if m.app.on_garden(x, y) { return .Nobody }
         if y < top + 52.0 { return if side { .Nobody } else { .Pane } }
         return if side { .Card } else { .Engine }
     }
     if m.app.link is .Unpaired && m.app.places.is_empty() { return .Engine }
-    if y < top {
+    if m.app.on_garden(x, y) {
         if !side { return .Pane }
         return if m.app.places.is_empty() { .Spin } else if m.app.is_slim() { .Nobody } else { .Hop }
     }
@@ -111,7 +112,7 @@ fn hand(mut m: Held, ev: ui.engine.HostEvent, text: [u8]) -> (bool, bool) {
         // It moves, so it does not rest.
         m.press += 1
         let side = std.f32.abs(dx) > std.f32.abs(dy) * 1.25
-        m.hand = Hand { owner: owner_of(mut m, m.app.down[1], side) }
+        m.hand = Hand { owner: owner_of(mut m, m.app.down[0], m.app.down[1], side) }
         if m.hand.owner is .Engine { return (false, false) }
         ui.android.cancel(mut m.surface.inner.window)
         if m.hand.owner is .Card { m.app.walk.held = true }

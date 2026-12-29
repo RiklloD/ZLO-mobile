@@ -15,4 +15,7 @@ object Bridge {
 
     /** Does a job in Blood: takes its box, answers the box of what came of it. */
     @JvmStatic external fun work(job: Long): Long
+
+    /** Where the garden's compiled shader is kept, so that the next start has it at once. */
+    @JvmStatic external fun keep(path: String)
 }

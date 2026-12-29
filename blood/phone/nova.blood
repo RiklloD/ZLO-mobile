@@ -39,7 +39,7 @@ pub fn Phone.day_said(s: Phone) -> str {
 fn day_row(s: Phone, mut v: ui.View<Msg>) {
     let p = s.l.p
     v.col("day", ui.Box { w: .Fill, h: .Hug, gap: 14.0, pad: pad(GUTTER, 4.0, GUTTER, 8.0) }) { mut v =>
-        words(s, mut v, "t", s.day_said(), set(22.0, 28.0, if s.link is .Broken { .. } { p.danger } else { p.text }, zlo.kit.SANS_TITLE), s.w - 2.0 * GUTTER)
+        words(s, mut v, "t", s.day_said(), set(22.0, 28.0, if s.link is .Broken { .. } { p.danger } else { p.text }, zlo.kit.SANS_TITLE), s.wide() - 2.0 * GUTTER)
         v.describe_heading()
         let n = s.asks.len()
         let k = s.news.len()

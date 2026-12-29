@@ -133,6 +133,7 @@ fn logo_glyph(k: str, ink: ui.Color) -> (str, ui.Color) {
 pub fn words(s: Phone, mut v: ui.View<Msg>, key: str, text: str, t: zlo.kit.Type, w: f32, most: u32 = 0) {
     let none = zlo.kit.Reader.off()
     let _ = zlo.kit.words(mut v, s.l, key, text, t, w, mut none, most)
+    v.describe(0, text)
 }
 
 /// The top of a page that was opened over another.
