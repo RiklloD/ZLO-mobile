@@ -99,6 +99,11 @@ priv fn Phone.lay_aside(mut s: Phone, no: u64) {
     if s.talks.find_index({ c => c.no == no }) is .Some(i) && !s.talks[i].files.is_empty() { s.aside.insert(s.talks[i].thread.clone(), s.talks[i].files.clone()) }
 }
 
+/// The first words name a conversation, so files alone get some.
+fn files_alone(files: Vec<File>) -> str {
+    "See the attached ${if files.any({ f => !f.mime.starts_with("image/") }) { "file" } else { "photo" }}${if files.len() == 1 { "" } else { "s" }}."
+}
+
 /// A message as it stands, to know it again when it is sent once more.
 fn as_said(thread: str, words: str, files: Vec<File>) -> str { "$thread\n$words\n${std.text.join(["${f.no}" for f in files], " ")}" }
 
@@ -116,6 +121,7 @@ fn Phone.send(mut s: Phone, queue: bool) {
     } else if words.starts_with("/") && s.talks[i].files.is_empty() && s.is_command(words) { s.ask(.Command { thread, words }) }
     else {
         let files = std.mem.replace(mut s.talks[i].files, [])
+        if words.is_empty() && s.talks[i].t.prompts().is_empty() { words = files_alone(files) }
         let pending = s.talks[i].t.push_pending_user(words, [f.name.clone() for f in files], s.now)
         s.talks[i].sending = true
         s.talks[i].refresh()

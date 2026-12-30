@@ -261,10 +261,7 @@ priv fn begin(c: zlo.client.Client, ask: Beginning) -> Got needs { zlo.client.Wi
     }
     if ask.worktree && ask.thread is .None { try { let _ = zlo.client.orchestration.start_thread_worktree(c, id, .None)? } catch { _ => missed.push("the worktree") } }
     if ask.goal is .Some(goal) { try { let _ = zlo.client.inbox.set_thread_goal(c, id, .Some(goal.clone()), .None)? } catch { _ => missed.push("the goal") } }
-    // The first words name the conversation, so a photo alone gets some.
-    let words = if !ask.words.is_empty() { ask.words.clone() } else {
-        "See the attached ${if ask.files.any({ f => !f.mime.starts_with("image/") }) { "file" } else { "photo" }}${if ask.files.len() == 1 { "" } else { "s" }}."
-    }
+    let words = if ask.words.is_empty() { files_alone(ask.files) } else { ask.words.clone() }
     let ack = match (try submit(c, ask.channel, id, words, ask.files, ask.id)) {
         .Ok(a) => a
         .Err(f) => return .Half { id, why: f.message.clone(), lost: f.kind is .NotThere }

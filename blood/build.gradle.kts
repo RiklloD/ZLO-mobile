@@ -21,8 +21,8 @@ android {
         applicationId = "com.zlo.mobile"
         minSdk = 28 // Blood's own floor
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.11.0"
+        versionCode = 15
+        versionName = "0.11.1"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildFeatures { buildConfig = true }
