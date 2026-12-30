@@ -17,6 +17,7 @@ pub const BEAT: u32 = 7
 pub const KEEP: u32 = 8
 /// Something about the computers or alerts: `Setting` words.
 pub const HOSTS: u32 = 9
+/// Chooses photos (`id` 1) or any files (0) for the message named by `a`: a conversation, or `BEGIN`.
 pub const PICK: u32 = 10
 pub const SCAN: u32 = 11
 pub const BUZZ: u32 = 12
@@ -40,6 +41,7 @@ pub const LINKED: i32 = 7
 pub const AWAKE: i32 = 8
 pub const BEATS: i32 = 9
 pub const KNOWN: i32 = 10
+/// 0 a file, 1 one that could not be read, 2 how many are being made ready.
 pub const PICKED: i32 = 11
 pub const OPENED: i32 = 13
 /// How the phone leans from where it was held: `id` holds two angles, thousandths of a radian, 32 bits each.
@@ -84,6 +86,8 @@ pub const NOVA: str = "nova"
     GitFile { thread: str, path: str }
     Offload { thread: str }
     MoveTo { thread: str }
+    /// Photos or files, for the conversation or for the one being begun.
+    Add { begins: bool }
     Edit { thread: str, item: str }
     /// A question before something that can't be taken back.
     Sure { title: str, words: str, yes: str, say: Sure }
@@ -157,6 +161,7 @@ pub const NOVA: str = "nova"
     PutBack { words: str }
     CopyText { words: str }
     Attach
+    Pick { photos: bool }
     Unattach { ix: u64 }
     Next { words: str }
     // Its sheets.
@@ -391,8 +396,12 @@ pub struct Talk {
     pub next: Vec<str> = []
 }
 
-/// A file chosen for a message.
-pub struct File { pub name: str, pub mime: str, pub size: u64, pub data: str }
+/// A file chosen for a message. `small` is a photo as its tile shows it, `LOOK` pixels square.
+pub struct File { pub no: u64, pub name: str, pub mime: str, pub size: u64, pub data: str, pub small: Vec<u8> = [] }
+
+pub const LOOK: u64 = 192
+/// The message being begun, as the target of a chosen file; any other is a conversation's id.
+pub const BEGIN: str = "begin"
 
 pub struct Toast { pub words: str, pub bad: bool = false, pub undo: Option<str> = .None, pub open: Option<str> = .None, pub no: u64 }
 
@@ -458,6 +467,17 @@ pub struct Phone {
     pub loads: Map<str, zlo.client.peer.EnvironmentResources> = Map.new()
     pub kept: Kept = Kept {}
     pub channel: str = ""
+    /// Files of conversations that are not open just now.
+    pub aside: Map<str, Vec<File>> = Map.new()
+    /// The tiles' pictures the host holds, by the number of their file.
+    pub looks: Map<u64, u32> = Map.new()
+    /// Files Android still makes ready, and for which message.
+    pub coming: u64 = 0
+    pub coming_to: str = ""
+    /// The last message whose answer never came, and its id: sent again as it was, it arrives once.
+    priv again: Option<(str, str)> = .None
+    /// The id of the message that was sent once more.
+    priv twice: str = ""
     pub limits: zlo.client.wire.AttachmentLimits = zlo.client.wire.AttachmentLimits {}
     pub commands: Vec<zlo.client.wire.CommandInfo> = []
 

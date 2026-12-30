@@ -5,7 +5,7 @@ Android app for [ZLO](https://github.com/RiklloD/ZLO): what your computers are w
 - **The garden** — Mission Control's own, in 3D: a planet for each profile, a moon for each conversation, a lantern for Nova. Turn it with a finger, tap or pinch into a planet, flick to the next one.
 - **The sheet** — over the garden, always about what you are looking at. At home it says in a sentence how the day stands, then what waits on you, new results and what is at work. Swipe a row left to settle it, right for later; hold it for everything else.
 - **The walk** — "Go through all" takes you from planet to planet, one decision or result at a time.
-- **The line** — at the foot of the screen: ask Nova, or give a profile work. Hold a planet to do the same.
+- **The line** — at the foot of the screen: ask Nova, or give a profile work. Hold a planet to do the same. The paperclip adds photos or files, here and in every conversation.
 
 Behind the lens at the top is every profile and conversation; behind the computer's name are the computers this phone is paired with, paired devices and background alerts. Model choice, queue, subagents, Git and moving to another computer are in the conversation.
 

@@ -76,7 +76,7 @@ fn row(s: Phone, mut v: ui.View<Msg>, c: Talk, r: zlo.client.transcript.Row, w: 
     let p = s.l.p
     match r {
         .User { text, pending, attachments, steer, scheduled, .. } => {
-            let said = zlo.client.transcript.readable(text, attachments)
+            let said = zlo.client.words.trim(zlo.client.transcript.readable(text, attachments).replace(zlo.client.wire.ATTACHMENTS_ONLY_CONTENT, "")).to_owned()
             v.col("user", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .End }) { mut v =>
                 if scheduled is .Some(n) { zlo.kit.line(mut v, s.l, "by", n, set(12.0, 17.0, p.faint)) }
                 if steer is .Some(m) && !m.continues { zlo.kit.line(mut v, s.l, "steer", if m.waiting { "Steer · waiting to be read" } else { "Steer" }, set(12.0, 17.0, p.faint)) }
@@ -314,15 +314,40 @@ pub fn model_name(id: str) -> str {
 
 pub fn named(word: str) -> str { if word.is_empty() { "" } else if word == "xhigh" { "Extra high" } else { let n = std.text.next_grapheme(word, 0); "${word[0..n].upper()}${word[n..]}" } }
 
-fn files(s: Phone, mut v: ui.View<Msg>, all: Vec<File>) {
+/// What goes along with the message `to`: photos as tiles, other files as lines.
+fn files(s: Phone, mut v: ui.View<Msg>, all: Vec<File>, to: str) {
     let p = s.l.p
+    let photos: Vec<u64> = [i for i in 0..all.len() if (s.looks.lookup(all[i].no) ?? 0) > 0]
+    let across = std.num.max<u64>(((s.wide() - 60.0) / 74.0).to_u64(), 3)
+    for r in 0..(photos.len() + across - 1) / across {
+        v.row_at("photos", r, ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: pad(8.0, 8.0, 0.0, 0.0) }) { mut v =>
+            for k in r * across..std.num.min<u64>((r + 1) * across, photos.len()) {
+                let i = photos[k]
+                v.stack_at("t", i, ui.Box.fixed(66.0, 66.0)) { mut v =>
+                    v.image("i", ui.Size { w: 66.0, h: 66.0 }, ui.ImageId { raw: s.looks.lookup(all[i].no) ?? 0 })
+                    v.describe(0, all[i].name)
+                    v.row("x", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                        v.stack("c", ui.Box.fixed(40.0, 40.0)) { mut v =>
+                            v.button_box("hit", "Remove ${all[i].name}", .Fill, .Fill, v.style(press(s, 20.0)), .Unattach { ix: i })
+                            v.row("f", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: pad(0.0, 4.0, 4.0, 0.0) }) { mut v =>
+                                v.row("d", ui.Box { style: v.style(ui.Style { bg: .Some(zlo.kit.rgb(0x000000).with_alpha(0.62)), corners: .Circle }), w: fixed(22.0), h: fixed(22.0), align: .Center, justify: .Center }) { mut v => zlo.kit.icon(mut v, "i", zlo.kit.glyphs.CLOSE, 12.0, zlo.kit.rgb(0xffffff)) }
+                            }
+                            v.decorative()
+                        }
+                    }
+                }
+            }
+        }
+    }
     for i in 0..all.len() {
+        if photos.contains(i) { continue }
         v.row_at("file", i, ui.Box { w: .Fill, h: fixed(38.0), gap: 8.0, align: .Center, pad: pad(10.0, 0.0, 0.0, 0.0) }) { mut v =>
             zlo.kit.icon(mut v, "i", if all[i].mime.starts_with("image/") { zlo.kit.glyphs.IMAGE } else { zlo.kit.glyphs.FILE }, 15.0, p.muted)
             zlo.kit.line_fill(mut v, s.l, "n", all[i].name, set(14.0, 20.0, p.text))
             tool(s, mut v, "x", "Remove ${all[i].name}", zlo.kit.glyphs.CLOSE, p.muted, .Unattach { ix: i }, 15.0)
         }
     }
+    if s.coming > 0 && s.coming_to == to { v.row("coming", ui.Box { w: .Fill, h: fixed(34.0), align: .Center, pad: pad(10.0, 0.0, 0.0, 0.0) }) { mut v => zlo.kit.line(mut v, s.l, "t", if s.coming == 1 { "Adding one…" } else { "Adding ${s.coming}…" }, set(14.0, 20.0, p.muted)) } }
 }
 
 fn foot(s: Phone, mut v: ui.View<Msg>, c: Talk) {
@@ -373,10 +398,10 @@ fn foot(s: Phone, mut v: ui.View<Msg>, c: Talk) {
         }
         let shell = v.style(ui.Style { bg: .Some(s.plate(1.3)), border_w: 1.0, border: .Some(s.rim(1.2)), radius: 26.0 })
         v.col("box", ui.Box { style: shell, w: .Fill, h: .Hug, pad: pad(6.0, 2.0, 5.0, 3.0) }) { mut v =>
-            files(s, mut v, c.files)
+            files(s, mut v, c.files, c.thread)
             v.row("words", ui.Box { w: .Fill, h: .Hug, pad: pad(9.0, 0.0, 9.0, 0.0) }) { mut v => input(s, mut v, "entry", if busy { "Add a follow-up" } else if c.nova { "Ask Nova" } else { "Message" }, true) }
             v.row("tools", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
-                tool(s, mut v, "add", "Attach a file", zlo.kit.glyphs.PAPERCLIP, p.muted, .Attach, 19.0)
+                tool(s, mut v, "add", "Add photos or files", zlo.kit.glyphs.PAPERCLIP, p.muted, .Attach, 19.0)
                 if c.around.route is .Some(r) { model_pill(s, mut v, c.thread, if r.provider is .Some(x) { x.clone() } else if r.runtime == "ironclaw" { "" } else { r.runtime.clone() }, text(r.model), text(r.effort)) }
                 v.space()
                 let some = !s.typed("entry").is_empty() || !c.files.is_empty()

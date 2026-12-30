@@ -79,6 +79,10 @@ fn inner(s: Phone, mut v: ui.View<Msg>, x: Sheet) {
             heading(s, mut v, "Move to another computer", "The conversation is copied there and opened.")
             for i in 0..s.known.hosts.len() { let h = s.known.hosts[i]; if !h.active { line(s, mut v, "h$i", zlo.kit.glyphs.LAPTOP, h.label, p.text, .MoveTo { env: h.id.clone() }) } }
         }
+        .Add { .. } => {
+            line(s, mut v, "photos", zlo.kit.glyphs.IMAGE, "Photos", p.text, .Pick { photos: true })
+            line(s, mut v, "files", zlo.kit.glyphs.FILE, "Files", p.text, .Pick { photos: false })
+        }
         .Edit { item, .. } => {
             heading(s, mut v, "Edit the message")
             v.row("in", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(GUTTER, 0.0) }) { mut v => input(s, mut v, "edit", "Message") }
@@ -139,7 +143,7 @@ fn begin_sheet(s: Phone, mut v: ui.View<Msg>) {
         whom(s, mut v)
         input(s, mut v, "start", if nova { "What should Nova do?" } else { "What should it do?" })
         if b.goal && !nova { input(s, mut v, "goal", "What does done look like?") }
-        files(s, mut v, b.files)
+        files(s, mut v, b.files, BEGIN)
         if !b.why.is_empty() { zlo.kit.para(mut v, s.l, "why", b.why, set(14.0, 20.0, p.danger)) }
         if !nova {
             v.row("how", ui.Box { w: .Fill, h: .Hug, gap: 7.0, align: .Center }) { mut v =>
@@ -149,8 +153,8 @@ fn begin_sheet(s: Phone, mut v: ui.View<Msg>) {
             }
         }
         v.row("go", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-            if !nova { tool(s, mut v, "add", "Attach a file", zlo.kit.glyphs.PAPERCLIP, p.muted, .Attach, 19.0) }
-            push(s, mut v, "start", if b.sending { "Starting…" } else if nova { "Ask Nova" } else { "Give it to ${s.name_of(b.profile)}" }, .Strong, true, .Start, "", b.sending || (s.typed("start").is_empty() && (nova || b.files.is_empty())))
+            tool(s, mut v, "add", "Add photos or files", zlo.kit.glyphs.PAPERCLIP, p.muted, .Attach, 19.0)
+            push(s, mut v, "start", if b.sending { "Starting…" } else if nova { "Ask Nova" } else { "Give it to ${s.name_of(b.profile)}" }, .Strong, true, .Start, "", b.sending || (s.coming > 0 && s.coming_to == BEGIN) || (s.typed("start").is_empty() && b.files.is_empty()))
         }
     }
 }

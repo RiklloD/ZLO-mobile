@@ -17,6 +17,7 @@ pub fn Phone.open(mut s: Phone, thread: str) {
     s.talks.push(Talk { no, thread: thread.clone(), title: "Conversation", profile: "", t: zlo.client.transcript.Transcript.new(), list: zlo.client.transcript.RowList.new(), feed: near(zlo.kit.Feed.new()) })
     s.places.push(.Talk { no })
     let i = s.talks.len() - 1
+    if s.aside.remove(thread) is .Some(files) { s.talks[i].files = move files }
     s.name_talk(i)
     s.ask(.Talk { thread: thread.clone(), kept: true })
     s.to_front()
@@ -56,7 +57,7 @@ pub fn Phone.inside(s: Phone) -> bool { s.sheet is .Some(_) || !s.places.is_empt
 
 pub fn Phone.back(mut s: Phone) {
     if s.sheet is .Some(x) {
-        s.sheet = match x { .GitFile { thread, .. } | .Offload { thread } | .Edit { thread, .. } => .Some(.Inspect { thread: thread.clone() }), .Models { thread } => if thread.is_empty() { .Some(.Begin) } else { .None }, _ => .None }
+        s.sheet = match x { .GitFile { thread, .. } | .Offload { thread } | .Edit { thread, .. } => .Some(.Inspect { thread: thread.clone() }), .Models { thread } => if thread.is_empty() { .Some(.Begin) } else { .None }, .Add { begins } => if begins { .Some(.Begin) } else { .None }, _ => .None }
         return
     }
     if !s.places.is_empty() {
@@ -65,7 +66,7 @@ pub fn Phone.back(mut s: Phone) {
         s.places.truncate(s.places.len() - 1)
         s.pane.held = false
         if s.places.is_empty() { s.pane.rest = s.kept.rest }
-        if gone is .Talk { no } { s.talks.retain { c => c.no != no }; s.cue = .None; s.to_front(); s.read_home() }
+        if gone is .Talk { no } { s.lay_aside(no); s.talks.retain { c => c.no != no }; s.cue = .None; s.to_front(); s.read_home() }
         s.refresh()
         return
     }
@@ -93,28 +94,35 @@ fn Phone.show(mut s: Phone, move x: Sheet) {
     s.sheet = .Some(move x)
 }
 
-fn as_sent(files: Vec<File>) -> Vec<zlo.client.threads.InboundAttachment> {
-    [zlo.client.threads.InboundAttachment { mime_type: f.mime.clone(), filename: .Some(f.name.clone()), data_base64: f.data.clone() } for f in files]
+/// The files of a conversation that closes wait for it.
+priv fn Phone.lay_aside(mut s: Phone, no: u64) {
+    if s.talks.find_index({ c => c.no == no }) is .Some(i) && !s.talks[i].files.is_empty() { s.aside.insert(s.talks[i].thread.clone(), s.talks[i].files.clone()) }
 }
+
+/// A message as it stands, to know it again when it is sent once more.
+fn as_said(thread: str, words: str, files: Vec<File>) -> str { "$thread\n$words\n${std.text.join(["${f.no}" for f in files], " ")}" }
 
 fn Phone.send(mut s: Phone, queue: bool) {
     let .Some(i) = s.talk() else { return }
     let words = s.typed("entry")
-    let files = as_sent(s.talks[i].files)
-    if (words.is_empty() && files.is_empty()) || s.talks[i].sending { return }
-    if !(s.link is .Live) || s.channel.is_empty() { s.tell("Your computer isn't connected. The words stay here.", true); return }
+    if (words.is_empty() && s.talks[i].files.is_empty()) || s.talks[i].sending { return }
+    if !(s.link is .Live) || s.channel.is_empty() { s.tell("Your computer isn't connected. Your message stays here.", true); return }
     let thread = s.talks[i].thread.clone()
+    if s.coming > 0 && s.coming_to == thread { s.tell("Still adding what you chose. Try again in a moment.", true); return }
     if queue {
-        if !files.is_empty() { s.tell("Use Steer to send files while it works.", true); return }
+        if !s.talks[i].files.is_empty() { s.tell("Use Steer to send photos and files while it works.", true); return }
         s.ask(.Queue { thread, action: .Add { text: words } })
         s.tell("Queued for the next turn")
-    } else if words.starts_with("/") && files.is_empty() && s.is_command(words) { s.ask(.Command { thread, words }) }
+    } else if words.starts_with("/") && s.talks[i].files.is_empty() && s.is_command(words) { s.ask(.Command { thread, words }) }
     else {
-        let pending = s.talks[i].t.push_pending_user(words, [f.name.clone() for f in s.talks[i].files], s.now)
+        let files = std.mem.replace(mut s.talks[i].files, [])
+        let pending = s.talks[i].t.push_pending_user(words, [f.name.clone() for f in files], s.now)
         s.talks[i].sending = true
         s.talks[i].refresh()
         s.talks[i].feed.to_end()
-        let id = s.action()
+        let said = as_said(thread, words, files)
+        let id = if s.again is .Some((what, was)) && what == said { s.twice = was.clone(); was.clone() } else { s.action() }
+        s.again = .None
         s.ask(.Send { thread, channel: s.channel.clone(), id, words, files, pending })
     }
     s.write("entry", "")
@@ -140,18 +148,24 @@ pub fn Phone.suggestions(s: Phone) -> Vec<u64> {
 
 fn Phone.start(mut s: Phone) {
     let words = s.typed("start")
-    if s.begin.sending || (words.is_empty() && s.begin.files.is_empty()) { return }
+    if s.begin.sending || (s.coming > 0 && s.coming_to == BEGIN) || (words.is_empty() && s.begin.files.is_empty()) { return }
     if s.begin.profile.is_empty() || !(s.link is .Live) || s.channel.is_empty() { s.begin.why = "Your computer isn't connected."; return }
     if s.begin.profile == NOVA {
         // Nova is one conversation, and it goes on.
         let known: Option<str> = if s.map is .Some(m) { m.nova_thread_id.clone() } else { .None }
         let .Some(thread) = known else { s.begin.why = "Nova has not been woken yet. Say the first words to it on the computer."; return }
-        let id = s.action()
-        s.ask(.Say { thread: thread.clone(), channel: s.channel.clone(), id, words })
+        let files = std.mem.replace(mut s.begin.files, [])
         s.begin = Begin {}
         s.write("start", "")
         s.sheet = .None
         s.open(thread)
+        // Said in the conversation itself, so that what doesn't get through stands there again.
+        let .Some(i) = s.talk() else { return }
+        let draft = s.typed("entry")
+        for f in files { s.talks[i].files.push(f.clone()) }
+        s.write("entry", words)
+        s.send(false)
+        if !draft.is_empty() { let left = s.typed("entry"); s.write("entry", if left.is_empty() { draft } else { "$draft\n$left" }); s.keep_draft() }
         return
     }
     if s.begin.id.is_empty() { s.begin.id = s.action() }
@@ -162,7 +176,7 @@ fn Phone.start(mut s: Phone) {
     s.keep()
     s.ask(.Begin { ask: Beginning {
         profile: s.begin.profile.clone(), channel: s.channel.clone(), words, goal: if s.begin.goal && !goal.is_empty() { .Some(goal) } else { .None }
-        worktree: s.begin.worktree, route: s.begin.route.clone(), files: as_sent(s.begin.files), id: s.begin.id.clone(), thread: s.begin.thread.clone()
+        worktree: s.begin.worktree, route: s.begin.route.clone(), files: s.begin.files.clone(), id: s.begin.id.clone(), thread: s.begin.thread.clone()
     } })
 }
 
@@ -288,7 +302,7 @@ pub fn Phone.on(mut s: Phone, move msg: Msg) {
         }
         .Shelf { to } => { s.shelf = to; s.home.feed.to_start(); if to is .Settled && s.map is .Some(_) && s.ledger.len() == 0 { s.ask(.Ledger { profile: .None, query: .None, cursor: .None }) }; s.refresh(); s.home.feed.to_start() }
         .Back => s.back()
-        .Close => { s.sheet = .None; s.order(HIDE_KEYS) }
+        .Close => { s.sheet = if s.sheet is .Some(.Add { begins: true }) { .Some(.Begin) } else { .None }; s.order(HIDE_KEYS) }
         .Show { sheet } => s.show(move sheet)
         .Go { place } => {
             s.sheet = .None
@@ -343,8 +357,8 @@ pub fn Phone.on(mut s: Phone, move msg: Msg) {
             let (place, thread) = move to
             if thread is .Some(t) { s.open(t) } else if place is .Some(p) { s.on(.Go { place: p.clone() }) } else { s.on(.Home) }
         }
-        .BeginFor { profile, words } => { s.begin.profile = profile; if !words.is_empty() { s.write("start", words) }; s.show(.Begin) }
-        .Whom { profile } => { if profile.is_empty() { s.begin.all = !s.begin.all } else { s.begin.profile = profile; s.begin.all = false }; s.order(BUZZ, "tick") }
+        .BeginFor { profile, words } => { s.begin_with(profile); if !words.is_empty() { s.write("start", words) }; s.show(.Begin) }
+        .Whom { profile } => { if profile.is_empty() { s.begin.all = !s.begin.all } else { s.begin_with(profile); s.begin.all = false }; s.order(BUZZ, "tick") }
         .Goal => { s.begin.goal = !s.begin.goal; if s.begin.goal { s.focus = "goal" } }
         .Worktree => s.begin.worktree = !s.begin.worktree
         .Start => s.start()
@@ -414,7 +428,13 @@ pub fn Phone.on(mut s: Phone, move msg: Msg) {
         .Command { name, args } => if args { s.write("entry", "/$name "); s.focus = "entry" } else { s.write("entry", "/$name"); s.send(false) }
         .PutBack { words } => { s.write("entry", words); s.focus = "entry" }
         .CopyText { words } => { s.order(COPY, words); s.tell("Copied") }
-        .Attach => s.order(PICK)
+        .Attach => { let begins = s.sheet is .Some(.Begin); s.show(.Add { begins }) }
+        .Pick { photos } => {
+            let begins = s.sheet is .Some(.Add { begins: true })
+            let to = if begins { BEGIN.clone() } else if s.talk() is .Some(i) { s.talks[i].thread.clone() } else { "" }
+            s.sheet = if begins { .Some(.Begin) } else { .None }
+            if !to.is_empty() { s.order(PICK, to, "", if photos { 1 } else { 0 }) }
+        }
         .Unattach { ix } => if s.sheet is .Some(.Begin) { s.begin.files = without(s.begin.files, ix) } else if s.talk() is .Some(i) { s.talks[i].files = without(s.talks[i].files, ix) }
         .Next { words } => { s.write("entry", words); s.send(false) }
         .Part { to } => { s.part = to; if to is .Git && s.talk() is .Some(i) { let _ = s.busy.insert("git"); s.ask(.Git { thread: s.talks[i].thread.clone() }) } }
@@ -466,6 +486,12 @@ pub fn Phone.on(mut s: Phone, move msg: Msg) {
         .Blocked => s.order(HOSTS, "settings")
         .Clear { field } => { s.write(field, ""); s.typed_in(field) }
     }
+}
+
+/// Whom the new conversation is for. One made for another profile by a try that failed is not theirs.
+priv fn Phone.begin_with(mut s: Phone, profile: str) {
+    if s.begin.profile != profile { s.begin.thread = .None; s.begin.id = "" }
+    s.begin.profile = profile.clone()
 }
 
 fn without(all: Vec<File>, ix: u64) -> Vec<File> { [all[k].clone() for k in 0..all.len() if k != ix] }

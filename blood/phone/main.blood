@@ -235,6 +235,7 @@ fn turn(mut m: Held, handle: u64, ev: ui.engine.HostEvent, reduced: bool, text: 
 /// One frame. A list learns its rows' heights from the layout, and a field that just came on the page takes
 /// the focus it was promised, so the page may be laid out more than once before it shows.
 fn drawn(mut m: Held, handle: u64) needs { ui.WindowHost } {
+    m.app.hang(handle)
     for _ in 0u64..5 {
         if m.app.talk() is .Some(i) && m.app.talks[i].ready() { m.surface.inner.window.invalidate() }
         m.surface.step(m.app, handle)

@@ -11,7 +11,7 @@ installs over the Kotlin app (same id, same key, same preferences), so the paire
 - `host/`: what paints the garden on Android's Vulkan, and the glass that shows it blurred. `build.sh` turns
   the desktop's shader into SPIR-V with `naga` and patches Blood's Android host (`apply.py`).
 - `src/`: Android's side: `Engine` (computers, keys, requests, the one stream of hints), `Screen` (orders
-  and events of the open window), `Monitor` (background alerts), `Scanner`, `Tilt`. No Compose.
+  and events of the open window), `Monitor` (background alerts), `Scanner`, `Photo` (makes a picture fit for an agent), `Tilt`. No Compose.
 - `over/`: the few lines that differ from the desktop app's client and kit, and `over/garden`, what the
   desktop's garden (`app/mission/orrery` and its words) needs to live here. `build.sh` puts them in place.
 

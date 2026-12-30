@@ -42,7 +42,7 @@ pub fn Phone.arrived(mut s: Phone, kind: i32, data: [u8], t_ns: u64) {
             s.known = std.json.decode_bytes<Known>(body) ?? Known {}
             s.arrange_hosts()
         }
-        PICKED => s.picked(body)
+        PICKED => s.picked(status, body)
         OPENED => { let t = std.text.from_utf8_lossy(body); if t.is_empty() { return }; if s.env.is_empty() { s.awaited = t } else { s.sheet = .None; s.open(t) } }
         _ => {}
     }
@@ -99,7 +99,7 @@ priv fn Phone.moved_over(mut s: Phone, env: str) {
     s.patches.clear(); s.hidden = std.Set.new(); s.seen = std.Set.new(); s.ledger.clear()
     s.walk = Walk {}; s.garden.sky = zlo.mission.sky.Sky {}; s.garden.store = zlo.mission.model.Store {}
     s.places.clear(); s.talks.clear(); s.sheet = .None; s.cue = .None; s.busy = std.Set.new()
-    s.catalog = []; s.links = []; s.search = []; s.device_list = []; s.code = ""; s.begin = Begin {}
+    s.catalog = []; s.links = []; s.search = []; s.device_list = []; s.code = ""; s.begin = Begin {}; s.aside.clear(); s.again = .None
     s.link = .Joining
     if env.is_empty() { return }
     // What it last said shows before it answers.
@@ -293,20 +293,44 @@ priv fn Phone.awake(mut s: Phone, words: str) {
     if words == "home" { s.read_home() }
 }
 
-priv fn Phone.picked(mut s: Phone, body: [u8]) {
-    // name, mime and size, a line each, then the file as base64.
+/// What Android chose for a message: the message, then name, mime, size, the file and its tile as base64, a line each.
+priv fn Phone.picked(mut s: Phone, status: u32, body: [u8]) {
     let words = std.text.from_utf8_lossy(body)
     let p = words.split("\n")
-    if p.len() < 4 { return }
-    let f = File { name: p[0].clone(), mime: p[1].clone(), size: std.num.parse_u64(p[2].clone()) ?? 0, data: p[3].clone() }
-    let begins = s.sheet is .Some(.Begin)
-    let at = s.talk()
-    let (n, all): (u64, u64) = if begins { (s.begin.files.len(), total(s.begin.files)) } else if at is .Some(i) { (s.talks[i].files.len(), total(s.talks[i].files)) } else { return }
-    if n >= s.limits.max_count { s.tell("Up to ${s.limits.max_count} files in a message.", true); return }
+    if p.len() < 2 { return }
+    let to = p[0].clone()
+    if status == 2 { s.coming += std.num.parse_u64(p[1].clone()) ?? 0; s.coming_to = to; return }
+    if s.coming > 0 { s.coming -= 1 }
+    if status == 1 { s.tell("${p[1]} could not be read.", true); return }
+    if p.len() < 6 { return }
+    s.count += 1
+    let f = File { no: s.count, name: p[1].clone(), mime: p[2].clone(), size: std.num.parse_u64(p[3].clone()) ?? 0, data: p[4].clone(), small: std.enc.base64_decode_vec(p[5], .Standard) ?? [] }
+    let at = s.find(to)
+    let (n, all): (u64, u64) = if to == BEGIN { (s.begin.files.len(), total(s.begin.files)) } else if at is .Some(i) { (s.talks[i].files.len(), total(s.talks[i].files)) } else { let had = s.aside.get_cloned_str(to) ?? []; (had.len(), total(had)) }
+    if n >= s.limits.max_count { s.tell("A message takes ${s.limits.max_count} files. The rest was left out.", true); return }
     if f.size > s.limits.max_file_bytes { s.tell("${f.name} is larger than ${s.limits.max_file_bytes / 1_048_576} MB.", true); return }
-    if all + f.size > s.limits.max_total_bytes { s.tell("The files are larger than ${s.limits.max_total_bytes / 1_048_576} MB together.", true); return }
-    if begins { s.begin.files.push(move f) } else if at is .Some(i) { s.talks[i].files.push(move f) }
+    if all + f.size > s.limits.max_total_bytes { s.tell("${f.name} was left out: a message takes ${s.limits.max_total_bytes / 1_048_576} MB.", true); return }
+    if to == BEGIN { s.begin.files.push(move f) } else if at is .Some(i) { s.talks[i].files.push(move f) } else { let had = s.aside.remove(to) ?? []; had.push(move f); s.aside.insert(to, move had) }
 }
+
+/// Gives the host the tiles of the files that are there, and lets go of the others.
+fn Phone.hang(mut s: Phone, host: u64) needs { ui.WindowHost } {
+    if s.looks.len() == 0 && s.begin.files.is_empty() && !s.talks.any({ c => !c.files.is_empty() }) { return }
+    let here: std.Set<u64> = std.Set.new()
+    let fresh: Vec<(u64, u32)> = []
+    // The open conversations, and after them the one being begun.
+    for c in 0..s.talks.len() + 1 {
+        let files: [File] = if c < s.talks.len() { s.talks[c].files.view_of() } else { s.begin.files.view_of() }
+        for f in files {
+            let _ = here.insert(f.no)
+            if !s.looks.contains(f.no) && f.small.len() == LOOK * LOOK * 4 { fresh.push((f.no, ui.WindowHost.image(host, 0, f.small.view_of(), LOOK, LOOK).to_u32())) }
+        }
+    }
+    for (no, id) in fresh { s.looks.insert(no, id) }
+    let gone: Vec<u64> = [k for k in s.looks.keys() if !here.contains(k)]
+    for k in gone { if s.looks.remove(k) is .Some(id) && id > 0 { let _ = ui.WindowHost.release_image(host, id.to_u64()) } }
+}
+
 priv fn total(files: Vec<File>) -> u64 { let n: u64 = 0; for f in files { n += f.size }; n }
 
 /// A job is over.
@@ -348,6 +372,7 @@ pub fn Phone.finished(mut s: Phone, move d: Done) {
         }
         .Inbox(t) => { s.settled_patch(job); s.took_home(move t, .None, false) }
         .Goal(g) => if s.find(g.thread_id) is .Some(i) { let _ = s.busy.remove("goal"); s.talks[i].around.goal = .Some(move g) } else { s.read_home() }
+        .Half { id, why, lost } => { s.begin.thread = .Some(id); if !lost { s.begin.id = "" }; s.not_begun(why) }
         .Thread { id, note } => {
             match job {
                 .Begin { ask } => {
@@ -461,14 +486,17 @@ priv fn Phone.took_around(mut s: Phone, i: u64, move a: Around) {
 /// Where a message went.
 priv fn Phone.landed(mut s: Phone, job: Job, ack: zlo.client.wire.SubmitAck) {
     match job {
-        .Send { thread, words, pending, .. } => {
-            let .Some(i) = s.find(thread) else { return }
+        .Send { thread, id, words, files, pending, .. } => {
+            let refused = ack.landed() is .Refused
+            if refused { s.tell(if ack.notice is .Some(n) { n.clone() } else { "It is busy and didn't take the message." }, true) }
+            let .Some(i) = s.find(thread) else { if refused { s.give_back(thread, words, files) }; return }
             s.talks[i].sending = false
             match ack.landed() {
-                .Refused => { s.talks[i].t.drop_pending_user(pending); s.give_back(i, words); s.tell(if ack.notice is .Some(n) { n.clone() } else { "It is busy and didn't take the message." }, true) }
-                .Steered { waiting } => { s.talks[i].t.ack_pending_user(pending); s.talks[i].t.set_pending_steer(pending, .Some(waiting)); s.talks[i].files.clear() }
-                .Queued => { s.talks[i].t.drop_pending_user(pending); s.talks[i].files.clear(); s.tell("Queued for the next turn") }
-                _ => { s.talks[i].t.ack_pending_user(pending); s.talks[i].files.clear() }
+                .Refused => { s.talks[i].t.drop_pending_user(pending); s.give_back(thread, words, files) }
+                .Steered { waiting } => { s.talks[i].t.ack_pending_user(pending); s.talks[i].t.set_pending_steer(pending, .Some(waiting)) }
+                .Queued => { s.talks[i].t.drop_pending_user(pending); s.tell("Queued for the next turn") }
+                // Sent twice, it may stand in the conversation since the first time.
+                _ => if id == s.twice { s.talks[i].t.drop_pending_user(pending) } else { s.talks[i].t.ack_pending_user(pending) }
             }
             s.talks[i].refresh()
             s.read_talk(i)
@@ -478,8 +506,24 @@ priv fn Phone.landed(mut s: Phone, job: Job, ack: zlo.client.wire.SubmitAck) {
     }
 }
 
-/// Words that didn't go stand in the field again, unless the person has begun others.
-priv fn Phone.give_back(mut s: Phone, i: u64, words: str) { if s.talk() == .Some(i) && s.typed("entry").is_empty() { s.write("entry", words) } }
+/// A message that didn't go stands in its field again, its words unless the person has begun others. Of a
+/// conversation that isn't in front they wait there.
+priv fn Phone.give_back(mut s: Phone, thread: str, words: str, files: Vec<File>) {
+    let at = s.find(thread)
+    let all = files.clone()
+    if at is .Some(i) { for f in s.talks[i].files { all.push(f.clone()) }; s.talks[i].files = move all }
+    else if !all.is_empty() { for f in s.aside.get_cloned_str(thread) ?? [] { all.push(f.clone()) }; s.aside.insert(thread.clone(), move all) }
+    if words.is_empty() { return }
+    if at is .Some(i) && s.talk() == .Some(i) { if s.typed("entry").is_empty() { s.write("entry", words); s.keep_draft() } }
+    else if !s.kept.drafts.contains(thread) { s.kept.drafts.insert(thread.clone(), words.clone()); s.keep() }
+}
+
+/// The new conversation didn't start: its sheet says why, or a line does when it was put away.
+priv fn Phone.not_begun(mut s: Phone, why: str) {
+    s.begin.sending = false
+    s.begin.why = "Not sent: $why"
+    if !(s.sheet is .Some(.Begin)) { s.tell("Not sent: $why", true) }
+}
 
 fn Phone.went(mut s: Phone, thread: str) { if s.patches.index_of_str_opt(thread) is .Some(at) { s.patches.with_value_mut(at) { mut p => p.sent = true } } }
 
@@ -514,11 +558,13 @@ priv fn Phone.missed(mut s: Phone, job: Job, f: zlo.client.Failure) {
             if !s.talks[i].loaded { s.talks[i].why = why }
         }
         .Earlier { thread, .. } => { if s.find(thread) is .Some(i) { s.talks[i].older = false }; s.tell("The earlier messages could not be read.", true) }
-        .Send { thread, words, pending, .. } => {
-            if s.find(thread) is .Some(i) { s.talks[i].sending = false; s.talks[i].t.drop_pending_user(pending); s.talks[i].refresh(); s.give_back(i, words) }
+        .Send { thread, id, words, files, pending, .. } => {
+            if s.find(thread) is .Some(i) { s.talks[i].sending = false; s.talks[i].t.drop_pending_user(pending); s.talks[i].refresh() }
+            if f.kind is .NotThere { s.again = .Some((as_said(thread, words, files), id.clone())) }
+            s.give_back(thread, words, files)
             s.tell("Not sent: $why", true)
         }
-        .Begin { .. } => { s.begin.sending = false; s.begin.why = why }
+        .Begin { .. } => s.not_begun(why)
         .Gate { thread, gate, .. } => { s.hidden = std.Set.new(); if s.find(thread) is .Some(i) { s.talks[i].t.clear_gate_resolving(gate); s.talks[i].refresh() }; s.tell("Your answer didn't get through: $why", true); s.read_home() }
         .Answer { thread, gate, .. } => { s.hidden = std.Set.new(); if s.find(thread) is .Some(i) { s.talks[i].t.clear_question_sending(gate); s.talks[i].refresh() }; s.tell("Your answer didn't get through: $why", true); s.read_home() }
         .Stop { thread, .. } => { if s.find(thread) is .Some(i) { s.talks[i].t.clear_stop_requested(); s.talks[i].refresh() }; s.tell("It could not be stopped: $why", true) }

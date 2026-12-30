@@ -13,7 +13,7 @@ pub enum Job {
     Around { thread: str, all: bool }
     Commands
     Requests
-    Send { thread: str, channel: str, id: str, words: str, files: Vec<zlo.client.threads.InboundAttachment>, pending: u64 }
+    Send { thread: str, channel: str, id: str, words: str, files: Vec<File>, pending: u64 }
     Command { thread: str, words: str }
     Stop { thread: str, run: str }
     Retry { thread: str, run: str }
@@ -62,7 +62,7 @@ pub struct Beginning {
     pub goal: Option<str> = .None
     pub worktree: bool = false
     pub route: Option<(str, str, Option<str>)> = .None
-    pub files: Vec<zlo.client.threads.InboundAttachment> = []
+    pub files: Vec<File> = []
     pub id: str
     /// Made by an earlier try.
     pub thread: Option<str> = .None
@@ -89,6 +89,8 @@ pub enum Got {
     Command(zlo.client.wire.CommandOutcome)
     Inbox(zlo.client.Tagged<zlo.client.inbox.InboxListResponse>)
     Goal(zlo.client.inbox.ThreadGoalResponse)
+    /// A conversation was made but the first message is not in it; `lost`: nobody knows whether it is.
+    Half { id: str, why: str, lost: bool }
     /// A conversation to open, and what did not come along.
     Thread { id: str, note: str }
     Queue(zlo.client.orchestration.QueueDoc)
@@ -222,10 +224,14 @@ priv fn work(e: Errand) -> Got needs { zlo.client.Wire } fails { zlo.client.Fail
 }
 
 /// Under the caller's id: words whose answer never came can go again without arriving twice.
-priv fn submit(c: zlo.client.Client, channel: str, thread: str, words: str, files: Vec<zlo.client.threads.InboundAttachment>, id: str) -> zlo.client.wire.SubmitAck
+priv fn submit(c: zlo.client.Client, channel: str, thread: str, words: str, files: Vec<File>, id: str) -> zlo.client.wire.SubmitAck
     needs { zlo.client.Wire } fails { zlo.client.Failure } {
     let content = if words.is_empty() && !files.is_empty() { zlo.client.wire.ATTACHMENTS_ONLY_CONTENT } else { words.clone() }
-    c.post<Words, zlo.client.wire.SubmitAck>("${zlo.client.V2}/channels/${zlo.client.seg(channel)}/messages", Words { client_action_id: id.clone(), thread_id: thread.clone(), content, attachments: files.clone() })?
+    let sent = [zlo.client.threads.InboundAttachment { mime_type: f.mime.clone(), filename: .Some(f.name.clone()), data_base64: f.data.clone() } for f in files]
+    let body = std.json.encode(Words { client_action_id: id.clone(), thread_id: thread.clone(), content, attachments: move sent })
+    // Photos take a while over a phone's own network.
+    let answer = c.call(.Post, "${zlo.client.V2}/channels/${zlo.client.seg(channel)}/messages", body, if files.is_empty() { 30_000 } else { 120_000 })?
+    zlo.client.decode<zlo.client.wire.SubmitAck>(answer)?
 }
 
 /// Each part by itself: an older computer that lacks one still tells the rest.
@@ -253,9 +259,16 @@ priv fn begin(c: zlo.client.Client, ask: Beginning) -> Got needs { zlo.client.Wi
     if ask.route is .Some((provider, model, effort)) {
         try { let _ = zlo.client.orchestration.set_thread_route(c, id, provider, model, effort)? } catch { _ => missed.push("the model") }
     }
-    if ask.worktree { try { let _ = zlo.client.orchestration.start_thread_worktree(c, id, .None)? } catch { _ => missed.push("the worktree") } }
+    if ask.worktree && ask.thread is .None { try { let _ = zlo.client.orchestration.start_thread_worktree(c, id, .None)? } catch { _ => missed.push("the worktree") } }
     if ask.goal is .Some(goal) { try { let _ = zlo.client.inbox.set_thread_goal(c, id, .Some(goal.clone()), .None)? } catch { _ => missed.push("the goal") } }
-    let ack = submit(c, ask.channel, id, ask.words, ask.files, ask.id)?
-    if ack.landed() is .Refused { fail refused(ack.notice ?? "It didn't take the message.") }
+    // The first words name the conversation, so a photo alone gets some.
+    let words = if !ask.words.is_empty() { ask.words.clone() } else {
+        "See the attached ${if ask.files.any({ f => !f.mime.starts_with("image/") }) { "file" } else { "photo" }}${if ask.files.len() == 1 { "" } else { "s" }}."
+    }
+    let ack = match (try submit(c, ask.channel, id, words, ask.files, ask.id)) {
+        .Ok(a) => a
+        .Err(f) => return .Half { id, why: f.message.clone(), lost: f.kind is .NotThere }
+    }
+    if ack.landed() is .Refused { return .Half { id, why: ack.notice ?? "It didn't take the message.", lost: false } }
     .Thread { id, note: if missed.is_empty() { "" } else { "Started without ${std.text.join(missed, " and ")}" } }
 }

@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.AtomicFile
@@ -123,7 +124,7 @@ class Screen(private val activity: Activity, private val engine: Engine, private
             BEAT -> main.post { every = id; beat(id) }
             KEEP -> scope.launch { synchronized(words) { runCatching { val out = words.startWrite(); out.write(a.toByteArray()); words.finishWrite(out) } } }
             HOSTS -> scope.launch { host(a, b) }
-            PICK -> main.post { pick() }
+            PICK -> main.post { pick(a, id == 1L) }
             SCAN -> main.post(::scan)
             BUZZ -> main.post { view.performHapticFeedback(feel(a)) }
             RATE -> main.post { view.setBoostAnimations(id == 1L) }
@@ -268,31 +269,49 @@ class Screen(private val activity: Activity, private val engine: Engine, private
 
     // --- files, pictures, links ---
 
-    private fun pick() {
-        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        runCatching { @Suppress("DEPRECATION") activity.startActivityForResult(i, CHOSEN) }
+    /** The message the files are for, while the picker is open. */
+    private var choosing = ""
+
+    private fun pick(to: String, photos: Boolean) {
+        choosing = to
+        val any = Intent(if (photos) Intent.ACTION_GET_CONTENT else Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(if (photos) "image/*" else "*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        // Android's own photo picker needs no permission; phones before 13 choose from their gallery.
+        val own = if (photos && Build.VERSION.SDK_INT >= 33) Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*").putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 10) else null
+        for (i in listOfNotNull(own, any)) if (runCatching { @Suppress("DEPRECATION") activity.startActivityForResult(i, CHOSEN) }.isSuccess) return
     }
 
     fun chosen(request: Int, data: Intent?) {
-        if (request != CHOSEN || data == null) return
-        val all = data.clipData?.let { c -> (0 until c.itemCount).map { c.getItemAt(it).uri } } ?: listOfNotNull(data.data)
+        if (request != CHOSEN || data == null || choosing.isEmpty()) return
+        val to = choosing
+        val all = (data.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } } ?: listOfNotNull(data.data)).take(30)
+        send(PICKED, 0, 2, "$to\n${all.size}".toByteArray())
         scope.launch(Dispatchers.IO) {
-            for (uri in all.take(10)) runCatching {
-                val from = activity.contentResolver
-                var name = "file"
-                from.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
-                val bytes = from.openInputStream(uri)?.use { s ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val part = ByteArray(65_536)
-                    // More than any computer takes is not read to its end; Blood says that it is too large.
-                    while (out.size() <= MOST) { val n = s.read(part); if (n < 0) break; out.write(part, 0, n) }
-                    out.toByteArray()
-                } ?: return@runCatching
-                val mime = from.getType(uri) ?: "application/octet-stream"
-                val body = if (bytes.size > MOST) "" else Base64.encodeToString(bytes, Base64.NO_WRAP)
-                send(PICKED, 0, 0, "${name.replace('\n', ' ')}\n$mime\n${bytes.size}\n$body".toByteArray())
+            for (uri in all) {
+                var name = "A file"
+                var mime = ""
+                try {
+                    activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) name = (it.getString(0) ?: name).replace('\n', ' ') }
+                    mime = activity.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val photo = if (mime.startsWith("image/")) Photo.of(activity.contentResolver, uri, name, mime) else null
+                    val bytes = photo?.bytes ?: read(uri)
+                    // More than any computer takes is not sent on; Blood says that it is too large.
+                    val body = if (bytes.size > MOST) "" else Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    val tile = photo?.tile?.let { Base64.encodeToString(it, Base64.NO_WRAP) }.orEmpty()
+                    send(PICKED, 0, 0, "$to\n${photo?.name ?: name}\n${photo?.mime ?: mime}\n${bytes.size}\n$body\n$tile".toByteArray())
+                } catch (e: Exception) {
+                    send(PICKED, 0, 1, "$to\n${if (mime.startsWith("image/")) "One photo" else name}".toByteArray())
+                } catch (e: OutOfMemoryError) {
+                    send(PICKED, 0, 1, "$to\n${if (mime.startsWith("image/")) "One photo" else name}".toByteArray())
+                }
             }
         }
+    }
+
+    private fun read(uri: Uri): ByteArray = (activity.contentResolver.openInputStream(uri) ?: throw java.io.IOException("nothing to read")).use { s ->
+        val out = java.io.ByteArrayOutputStream()
+        val part = ByteArray(65_536)
+        while (out.size() <= MOST) { val n = s.read(part); if (n < 0) break; out.write(part, 0, n) }
+        out.toByteArray()
     }
 
     private fun browse(link: String) {

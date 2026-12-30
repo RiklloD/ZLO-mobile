@@ -2,6 +2,7 @@ package com.zlo.mobile.blood
 
 import android.content.Context
 import android.util.AtomicFile
+import com.zlo.mobile.core.model.ConnectionStatus
 import com.zlo.mobile.core.model.SavedEnvironment
 import com.zlo.mobile.core.model.ZloError
 import com.zlo.mobile.core.net.ActiveConnection
@@ -107,9 +108,24 @@ class Engine private constructor(app: Context) {
             if (env == store.activeEnvironmentId.value) active.call { api.raw(it.target, method, path, kind, body, have, timeout) }
             else runCatching { api.raw(other(env), method, path, kind, body, have, timeout) }
         }
-        val a = done.getOrElse { return fill(meta, 0, null, "", (it.message ?: "It can't be reached.").toByteArray()) }
+        val a = done.getOrElse { mend(); return fill(meta, 0, null, "", (it.message ?: "It can't be reached.").toByteArray()) }
         if (method == "GET" && a.status == 200) keep(env, path, a.tag, a.body)
         return fill(meta, a.status, a.retryAfter, a.tag, a.body)
+    }
+
+    private var mending: Job? = null
+
+    /** A request that got no answer says the computer is away. The streams may live on and never tell otherwise, so it is asked again. */
+    @Synchronized private fun mend() {
+        if (mending?.isActive == true) return
+        mending = scope.launch {
+            var wait = 1_000L
+            while (front && store.connectionStatus.value is ConnectionStatus.Error) {
+                delay(wait)
+                active.call { it.target }
+                wait = minOf(wait * 2, 15_000L)
+            }
+        }
     }
 
     private fun fill(meta: ByteArray, status: Int, wait: Int?, tag: String, body: ByteArray): ByteArray {
